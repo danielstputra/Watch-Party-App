@@ -22,7 +22,11 @@ import {
 } from "@syncroom/adapters";
 import { formatTimecode } from "@syncroom/sync-engine";
 import { Button, ConnectedTabs, FloatingReactions, Modal, ToggleSwitch } from "@syncroom/ui";
-import { useRoomStore, type CamOverlaySize } from "../store/useRoomStore.js";
+import {
+  CAM_OVERLAY_MIN_WIDTH,
+  CAM_OVERLAY_PRESETS,
+  useRoomStore,
+} from "../store/useRoomStore.js";
 import {
   fetchRoomInfoApi,
   loadHostToken,
@@ -44,22 +48,19 @@ export interface RoomPageProps {
   onLeave: () => void;
 }
 
-const CAM_SIZE_CLASSES: Record<CamOverlaySize, string> = {
-  sm: "w-24 sm:w-28",
-  md: "w-32 sm:w-44",
-  lg: "w-44 sm:w-64",
-};
+const CAM_OVERLAY_EDGE_PAD = 8;
+const DRAG_THRESHOLD_PX = 6;
 
 function FaceCamTile({
   stream,
   label,
-  sizeClass,
+  widthPx,
   mirrored = false,
   onExpand,
 }: {
   stream: MediaStream;
   label: string;
-  sizeClass: string;
+  widthPx: number;
   mirrored?: boolean;
   onExpand: () => void;
 }) {
@@ -74,18 +75,20 @@ function FaceCamTile({
     <button
       type="button"
       onClick={onExpand}
+      style={{ width: `${widthPx}px` }}
       aria-label={`Perbesar kamera ${label}`}
-      title="Ketuk untuk memperbesar kamera"
-      className={`sr-focus relative ${sizeClass} aspect-video rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black shadow-lg cursor-pointer transition-transform hover:scale-[1.03] text-left`}
+      title="Geser untuk pindah posisi · Ketuk untuk layar penuh"
+      className="sr-focus relative aspect-video rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black shadow-lg cursor-grab active:cursor-grabbing text-left select-none"
     >
       <video
         ref={ref}
         autoPlay
         playsInline
         muted
-        className={`w-full h-full object-cover ${mirrored ? "-scale-x-100" : ""}`}
+        draggable={false}
+        className={`w-full h-full object-cover pointer-events-none ${mirrored ? "-scale-x-100" : ""}`}
       />
-      <span className="absolute bottom-1 left-1 max-w-[90%] truncate px-1.5 py-0.5 rounded bg-[var(--overlay-bg)] text-[10px] text-[#F3F4F6]">
+      <span className="absolute bottom-1 left-1 max-w-[90%] truncate px-1.5 py-0.5 rounded bg-[var(--overlay-bg)] text-[10px] text-[#F3F4F6] pointer-events-none">
         {label}
       </span>
     </button>
@@ -177,7 +180,7 @@ export function RoomPage({
     localCamStream,
     remoteCamStreams,
     showCamOverlay,
-    camOverlaySize,
+    camOverlayWidth,
     connect,
     disconnect,
     sendControlPlay,
@@ -201,7 +204,7 @@ export function RoomPage({
     startCam,
     stopCam,
     setShowCamOverlay,
-    setCamOverlaySize,
+    setCamOverlayWidth,
     endRoom,
     evaluateDrift,
     clearError,
@@ -239,6 +242,18 @@ export function RoomPage({
   const [isMuted, setIsMuted] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
   const [expandedCamId, setExpandedCamId] = useState<string | null>(null);
+  const [camPos, setCamPos] = useState<{ x: number; y: number } | null>(null);
+  const [stageWidth, setStageWidth] = useState<number>(640);
+  const camOverlayRef = useRef<HTMLDivElement>(null);
+  const camDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const didDragCamRef = useRef(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -249,6 +264,102 @@ export function RoomPage({
   const isScreenActive = Boolean(screenSharerId);
   const screenShareCapable = isScreenShareSupported();
   const bufferingUsers = participants.filter((p) => p.isBuffering);
+
+  // Safe max width for face cam overlay so it never obscures screen sharing
+  const maxSafeCamWidth = Math.max(
+    CAM_OVERLAY_MIN_WIDTH,
+    Math.min(240, Math.floor(stageWidth * (isScreenActive ? 0.28 : 0.34)))
+  );
+  const effectiveCamWidth = Math.min(camOverlayWidth, maxSafeCamWidth);
+
+  const clampCamPos = (x: number, y: number) => {
+    const stageEl = videoStageRef.current;
+    const overlayEl = camOverlayRef.current;
+    if (!stageEl || !overlayEl) return { x, y };
+    const stageRect = stageEl.getBoundingClientRect();
+    const overlayRect = overlayEl.getBoundingClientRect();
+    const maxX = Math.max(CAM_OVERLAY_EDGE_PAD, stageRect.width - overlayRect.width - CAM_OVERLAY_EDGE_PAD);
+    const minY = isFullscreen ? 64 : CAM_OVERLAY_EDGE_PAD;
+    const maxY = Math.max(minY, stageRect.height - overlayRect.height - CAM_OVERLAY_EDGE_PAD);
+    return {
+      x: Math.min(Math.max(CAM_OVERLAY_EDGE_PAD, x), maxX),
+      y: Math.min(Math.max(minY, y), maxY),
+    };
+  };
+
+  useEffect(() => {
+    const stageEl = videoStageRef.current;
+    if (!stageEl) return;
+    const updateSize = () => {
+      const rect = stageEl.getBoundingClientRect();
+      if (rect.width > 0) setStageWidth(rect.width);
+      setCamPos((prev) => {
+        if (!prev) return null;
+        const overlayEl = camOverlayRef.current;
+        if (!overlayEl) return prev;
+        const overlayRect = overlayEl.getBoundingClientRect();
+        const maxX = Math.max(CAM_OVERLAY_EDGE_PAD, rect.width - overlayRect.width - CAM_OVERLAY_EDGE_PAD);
+        const minY = isFullscreen ? 64 : CAM_OVERLAY_EDGE_PAD;
+        const maxY = Math.max(minY, rect.height - overlayRect.height - CAM_OVERLAY_EDGE_PAD);
+        return {
+          x: Math.min(Math.max(CAM_OVERLAY_EDGE_PAD, prev.x), maxX),
+          y: Math.min(Math.max(minY, prev.y), maxY),
+        };
+      });
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(stageEl);
+    return () => observer.disconnect();
+  }, [isFullscreen]);
+
+  const handleCamPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const stageEl = videoStageRef.current;
+    const overlayEl = camOverlayRef.current;
+    if (!stageEl || !overlayEl) return;
+    const stageRect = stageEl.getBoundingClientRect();
+    const overlayRect = overlayEl.getBoundingClientRect();
+    camDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: camPos ? camPos.x : overlayRect.left - stageRect.left,
+      origY: camPos ? camPos.y : overlayRect.top - stageRect.top,
+      moved: false,
+    };
+    didDragCamRef.current = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleCamPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = camDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+      drag.moved = true;
+      didDragCamRef.current = true;
+    }
+    if (!drag.moved) return;
+    setCamPos(clampCamPos(drag.origX + dx, drag.origY + dy));
+  };
+
+  const handleCamPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = camDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    camDragRef.current = null;
+  };
+
+  const handleCamTileExpand = (id: string) => {
+    if (didDragCamRef.current) {
+      didDragCamRef.current = false;
+      return;
+    }
+    setExpandedCamId(id);
+  };
 
   // Bind incoming or local WebRTC screen share stream to the video element
   useEffect(() => {
@@ -1220,20 +1331,30 @@ export function RoomPage({
             {/* Transient floating emoji reactions (FR-11) */}
             <FloatingReactions items={reactions} />
 
-            {/* Floating Face Cam Overlay (WebRTC P2P PiP) */}
+            {/* Floating Face Cam Overlay (WebRTC P2P PiP, draggable & safe-width) */}
             {showCamOverlay && (localCamStream || Object.keys(remoteCamStreams).length > 0) && (
               <div
-                className={`absolute right-3 z-20 flex flex-col gap-2 ${
-                  isFullscreen ? "top-16" : "top-3"
+                ref={camOverlayRef}
+                onPointerDown={handleCamPointerDown}
+                onPointerMove={handleCamPointerMove}
+                onPointerUp={handleCamPointerUp}
+                onPointerCancel={handleCamPointerUp}
+                style={
+                  camPos
+                    ? { left: `${camPos.x}px`, top: `${camPos.y}px` }
+                    : undefined
+                }
+                className={`absolute z-20 flex flex-col gap-2 touch-none ${
+                  camPos ? "" : isFullscreen ? "right-3 top-16" : "right-3 top-3"
                 }`}
               >
                 {localCamStream && (
                   <FaceCamTile
                     stream={localCamStream}
                     label="Anda"
-                    sizeClass={CAM_SIZE_CLASSES[camOverlaySize]}
+                    widthPx={effectiveCamWidth}
                     mirrored
-                    onExpand={() => setExpandedCamId("self")}
+                    onExpand={() => handleCamTileExpand("self")}
                   />
                 )}
                 {Object.entries(remoteCamStreams).map(([peerId, stream]) => {
@@ -1243,8 +1364,8 @@ export function RoomPage({
                       key={peerId}
                       stream={stream}
                       label={p?.nickname ?? "Peserta"}
-                      sizeClass={CAM_SIZE_CLASSES[camOverlaySize]}
-                      onExpand={() => setExpandedCamId(peerId)}
+                      widthPx={effectiveCamWidth}
+                      onExpand={() => handleCamTileExpand(peerId)}
                     />
                   );
                 })}
@@ -1581,13 +1702,31 @@ export function RoomPage({
                     checked={showCamOverlay}
                     onChange={setShowCamOverlay}
                     label="Tampilkan Overlay Kamera"
-                    description="Menampilkan kotak wajah kecil di pojok kanan atas video. Ketuk kamera untuk mode penuh."
+                    description="Geser kamera ke posisi mana saja di layar. Ketuk untuk mode penuh."
                   />
                   {showCamOverlay && (
-                    <div className="space-y-1.5">
-                      <span className="block text-xs font-medium text-[var(--text-secondary)]">
-                        Ukuran overlay kamera
-                      </span>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="cam-width-slider"
+                          className="text-xs font-medium text-[var(--text-secondary)]"
+                        >
+                          Ukuran overlay kamera
+                        </label>
+                        <span className="text-xs font-mono text-[var(--text-primary)]">
+                          {effectiveCamWidth}px
+                        </span>
+                      </div>
+                      <input
+                        id="cam-width-slider"
+                        type="range"
+                        min={CAM_OVERLAY_MIN_WIDTH}
+                        max={maxSafeCamWidth}
+                        step={4}
+                        value={effectiveCamWidth}
+                        onChange={(e) => setCamOverlayWidth(Number(e.target.value))}
+                        className="w-full accent-[var(--accent-primary)] cursor-pointer"
+                      />
                       <div className="grid grid-cols-3 gap-2">
                         {(
                           [
@@ -1595,21 +1734,40 @@ export function RoomPage({
                             { id: "md", label: "Sedang" },
                             { id: "lg", label: "Besar" },
                           ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setCamOverlaySize(opt.id)}
-                            className={`sr-focus min-h-11 rounded-[6px] border text-xs font-medium cursor-pointer transition-colors ${
-                              camOverlaySize === opt.id
-                                ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
-                                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                        ).map((opt) => {
+                          const targetWidth = Math.min(CAM_OVERLAY_PRESETS[opt.id], maxSafeCamWidth);
+                          const active = Math.abs(effectiveCamWidth - targetWidth) <= 6;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setCamOverlayWidth(targetWidth)}
+                              className={`sr-focus min-h-11 rounded-[6px] border text-xs font-medium cursor-pointer transition-colors ${
+                                active
+                                  ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        {isScreenActive
+                          ? `Batas aman saat screen share aktif: maks. ${maxSafeCamWidth}px agar layar tidak tertutup.`
+                          : `Batas aman saat ini: maks. ${maxSafeCamWidth}px.`}
+                      </p>
+                      {camPos && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => setCamPos(null)}
+                        >
+                          Reset Posisi Kamera
+                        </Button>
+                      )}
                     </div>
                   )}
                   <ToggleSwitch

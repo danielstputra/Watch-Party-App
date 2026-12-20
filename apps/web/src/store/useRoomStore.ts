@@ -25,7 +25,15 @@ import { FaceCamManager } from "../lib/face-cam.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
+export const CAM_OVERLAY_MIN_WIDTH = 96;
+export const CAM_OVERLAY_MAX_WIDTH = 240;
+export const CAM_OVERLAY_DEFAULT_WIDTH = 160;
 export type CamOverlaySize = "sm" | "md" | "lg";
+export const CAM_OVERLAY_PRESETS: Record<CamOverlaySize, number> = {
+  sm: 112,
+  md: 160,
+  lg: 220,
+};
 
 interface RoomStoreState {
   status: ConnectionStatus;
@@ -65,7 +73,7 @@ interface RoomStoreState {
   localCamStream: MediaStream | null;
   remoteCamStreams: Record<string, MediaStream>;
   showCamOverlay: boolean;
-  camOverlaySize: CamOverlaySize;
+  camOverlayWidth: number;
 
   connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
   disconnect: () => void;
@@ -91,7 +99,7 @@ interface RoomStoreState {
   startCam: () => Promise<void>;
   stopCam: () => void;
   setShowCamOverlay: (enabled: boolean) => void;
-  setCamOverlaySize: (size: CamOverlaySize) => void;
+  setCamOverlayWidth: (width: number) => void;
   endRoom: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
@@ -200,7 +208,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   localCamStream: null,
   remoteCamStreams: {},
   showCamOverlay: true,
-  camOverlaySize: "md",
+  camOverlayWidth: CAM_OVERLAY_DEFAULT_WIDTH,
 
   connect: ({ roomId, nickname, pin }) => {
     // Clean up any existing connection first
@@ -689,8 +697,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     set({ showCamOverlay: enabled });
   },
 
-  setCamOverlaySize: (size) => {
-    set({ camOverlaySize: size });
+  setCamOverlayWidth: (width) => {
+    const clamped = Math.round(
+      Math.max(CAM_OVERLAY_MIN_WIDTH, Math.min(CAM_OVERLAY_MAX_WIDTH, width))
+    );
+    set({ camOverlayWidth: clamped });
   },
 
   endRoom: () => {
