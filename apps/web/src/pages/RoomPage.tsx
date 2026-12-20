@@ -1136,7 +1136,7 @@ export function RoomPage({
   const recentOverlayMessages = messages.filter((m) => !m.isSystem).slice(-5);
 
   return (
-    <div className="min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="h-dvh overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <div className="w-full px-3 sm:px-5 min-h-16 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1208,8 +1208,8 @@ export function RoomPage({
         className={`flex-1 w-full grid grid-cols-1 ${
           theaterMode
             ? "grid-rows-1"
-            : "grid-rows-[auto_1fr] lg:grid-rows-1 lg:grid-cols-[1fr_340px]"
-        } min-h-0 lg:overflow-hidden`}
+            : "grid-rows-[auto_1fr] md:grid-rows-1 md:grid-cols-[1fr_300px] lg:grid-cols-[1fr_340px]"
+        } min-h-0 overflow-hidden`}
       >
         {/* Left: Video Stage & Transport Controls */}
         <section className="flex flex-col min-w-0 min-h-0 bg-[var(--canvas)]">
@@ -1647,7 +1647,7 @@ export function RoomPage({
 
         {/* Right / Bottom Sidebar with Connected Tabs (R-58) */}
         {!theaterMode && (
-          <aside className="flex flex-col border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden">
+          <aside className="flex flex-col border-t md:border-t-0 md:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-0 h-full overflow-hidden">
             <ConnectedTabs
               ariaLabel="Panel ruang menonton"
               activeId={activeTab}
@@ -1667,34 +1667,42 @@ export function RoomPage({
                 aria-labelledby="tab-chat"
                 className="flex-1 flex flex-col min-h-0"
               >
-                <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 max-h-[420px] lg:max-h-none">
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 flex flex-col gap-2">
                   {messages.length === 0 ? (
-                    <div className="text-center py-8 text-sm text-[var(--text-secondary)]">
+                    <div className="text-center py-6 text-sm text-[var(--text-secondary)]">
                       Belum ada pesan. Mulai obrolan dari kolom di bawah.
                     </div>
                   ) : (
-                    messages.map((msg) =>
-                      msg.isSystem ? (
-                        <div key={msg.id} className="text-xs text-[var(--text-secondary)] text-center py-1">
-                          {msg.text}
-                        </div>
-                      ) : (
+                    messages.map((msg) => {
+                      if (msg.isSystem) {
+                        return (
+                          <div key={msg.id} className="text-xs text-[var(--text-secondary)] text-center py-1">
+                            {msg.text}
+                          </div>
+                        );
+                      }
+                      const isSelf = msg.senderId === selfId;
+                      return (
                         <div
                           key={msg.id}
-                          className="rounded-lg border border-[var(--border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+                          className={`max-w-[85%] w-fit rounded-lg border px-3 py-2 text-sm ${
+                            isSelf
+                              ? "ml-auto bg-[var(--accent-soft)] border-[var(--border-strong)]"
+                              : "mr-auto bg-[var(--surface-card)] border-[var(--border)]"
+                          }`}
                         >
                           <div className="flex items-baseline justify-between gap-2">
                             <span className="font-semibold text-xs text-[var(--accent)]">
                               {msg.senderName}
-                              {msg.senderId === selfId ? " (Anda)" : ""}
+                              {isSelf ? " (Anda)" : ""}
                             </span>
                           </div>
-                          <p className="mt-1 text-[var(--text-primary)] break-words leading-snug">
+                          <p className="mt-1 text-[var(--text-primary)] break-words [overflow-wrap:anywhere] leading-snug">
                             {msg.text}
                           </p>
                         </div>
-                      )
-                    )
+                      );
+                    })
                   )}
                 </div>
 
