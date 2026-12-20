@@ -1,18 +1,62 @@
 import { findSensitiveBoxes, type OcrWord, type RedactionBox } from "./privacy-patterns.js";
 
-const SCAN_INTERVAL_MS = 1200;
-const OCR_SCALE = 0.6;
+const SCAN_INTERVAL_MS = 900;
+const OCR_SCALE = 0.75;
 
 interface TesseractWordLike {
   text: string;
   bbox: { x0: number; y0: number; x1: number; y1: number };
 }
 
+interface TesseractLineLike {
+  words?: TesseractWordLike[];
+}
+
+interface TesseractParagraphLike {
+  lines?: TesseractLineLike[];
+}
+
+interface TesseractBlockLike {
+  paragraphs?: TesseractParagraphLike[];
+}
+
+interface TesseractDataLike {
+  words?: TesseractWordLike[];
+  blocks?: TesseractBlockLike[];
+}
+
 interface TesseractWorkerLike {
-  recognize(image: HTMLCanvasElement): Promise<{
-    data: { words?: TesseractWordLike[] };
+  recognize(
+    image: HTMLCanvasElement,
+    options?: Record<string, unknown>,
+    output?: { blocks?: boolean; text?: boolean }
+  ): Promise<{
+    data: TesseractDataLike;
   }>;
   terminate(): Promise<unknown>;
+}
+
+/**
+ * Tesseract.js v6/v7 omits top-level `data.words` and returns word boxes nested
+ * under `data.blocks[].paragraphs[].lines[].words[]` when `{ blocks: true }` is requested.
+ */
+function extractTesseractWords(data: TesseractDataLike): TesseractWordLike[] {
+  if (Array.isArray(data.words) && data.words.length > 0) {
+    return data.words;
+  }
+  const words: TesseractWordLike[] = [];
+  for (const block of data.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        for (const word of line.words ?? []) {
+          if (word.text && word.bbox) {
+            words.push(word);
+          }
+        }
+      }
+    }
+  }
+  return words;
 }
 
 /**
@@ -98,13 +142,16 @@ export class PrivacyBlurPipeline {
       if (!sctx) return;
       sctx.drawImage(this.videoEl, 0, 0, this.scanCanvas.width, this.scanCanvas.height);
 
-      const result = await this.worker.recognize(this.scanCanvas);
+      const result = await this.worker.recognize(this.scanCanvas, undefined, {
+        blocks: true,
+        text: true,
+      });
       if (this.stopped) return;
 
       const scaleX = this.outputCanvas.width / this.scanCanvas.width;
       const scaleY = this.outputCanvas.height / this.scanCanvas.height;
 
-      const mappedWords: OcrWord[] = (result.data.words ?? []).map((w) => ({
+      const mappedWords: OcrWord[] = extractTesseractWords(result.data).map((w) => ({
         text: w.text,
         bbox: {
           x0: w.bbox.x0 * scaleX,
@@ -114,7 +161,7 @@ export class PrivacyBlurPipeline {
         },
       }));
 
-      this.boxes = findSensitiveBoxes(mappedWords, 8);
+      this.boxes = findSensitiveBoxes(mappedWords, 10);
     } catch {
       // Keep previous redaction boxes on transient OCR error
     } finally {
@@ -137,10 +184,10 @@ export class PrivacyBlurPipeline {
         ctx.beginPath();
         ctx.rect(box.x, box.y, box.width, box.height);
         ctx.clip();
-        ctx.filter = "blur(14px)";
+        ctx.filter = "blur(18px)";
         ctx.drawImage(this.videoEl, 0, 0, width, height);
         ctx.filter = "none";
-        ctx.fillStyle = "rgba(15, 17, 21, 0.55)";
+        ctx.fillStyle = "rgba(15, 17, 21, 0.85)";
         ctx.fillRect(box.x, box.y, box.width, box.height);
         ctx.restore();
       }

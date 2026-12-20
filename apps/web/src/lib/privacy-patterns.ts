@@ -28,7 +28,9 @@ const PHONE_RE = /(?:\+62|62|0)8[1-9][0-9\s-]{7,13}/;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const CARD_RE = /(?:\d[ -]*?){13,19}/;
 const NIK_RE = /\b\d{16}\b/;
-const SECRET_KEYWORD_RE = /^(?:password|passwd|sandi|katasandi|otp|pin|token|secret|apikey|api_key|bearer|cvv|cvc):?$/i;
+const SECRET_KEYWORD_RE =
+  /^(?:password|passwd|pass|pwd|sandi|katasandi|otp|pin|token|secret|apikey|api_key|bearer|cvv|cvc)(?:[:=].*)?$/i;
+const SEPARATOR_TOKEN_RE = /^[:=\-–—|>•]+$/;
 const OTP_CODE_RE = /^\d{4,8}$/;
 
 export function classifySensitiveText(raw: string): SensitiveKind | null {
@@ -51,14 +53,27 @@ export function classifySensitiveText(raw: string): SensitiveKind | null {
 
 /**
  * Finds bounding boxes for sensitive OCR words. When a secret label such as
- * "password:" or "OTP:" is detected, the immediately following token on the
- * same horizontal line is also redacted.
+ * "Password:", "Password :", or "OTP =" is detected, separator tokens and
+ * following value tokens on the same horizontal line are also redacted.
  */
 export function findSensitiveBoxes(
   words: OcrWord[],
   paddingPx = 6
 ): RedactionBox[] {
   const boxes: RedactionBox[] = [];
+  const addedIndices = new Set<number>();
+
+  const pushBox = (index: number, word: OcrWord, kind: SensitiveKind) => {
+    if (addedIndices.has(index)) return;
+    addedIndices.add(index);
+    boxes.push({
+      x: Math.max(0, word.bbox.x0 - paddingPx),
+      y: Math.max(0, word.bbox.y0 - paddingPx),
+      width: Math.max(12, word.bbox.x1 - word.bbox.x0 + paddingPx * 2),
+      height: Math.max(12, word.bbox.y1 - word.bbox.y0 + paddingPx * 2),
+      kind,
+    });
+  };
 
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i];
@@ -67,30 +82,35 @@ export function findSensitiveBoxes(
     const kind = classifySensitiveText(word.text);
     if (!kind) continue;
 
-    boxes.push({
-      x: Math.max(0, word.bbox.x0 - paddingPx),
-      y: Math.max(0, word.bbox.y0 - paddingPx),
-      width: Math.max(12, word.bbox.x1 - word.bbox.x0 + paddingPx * 2),
-      height: Math.max(12, word.bbox.y1 - word.bbox.y0 + paddingPx * 2),
-      kind,
-    });
+    pushBox(i, word, kind);
 
-    // Redact the value word right after a secret keyword (e.g., "password: ********", "OTP 123456")
+    // Redact separator + value tokens right after a secret keyword
+    // Handles "Password : DanielsGanteng", "Password: rahasia123", "OTP = 482910"
     if (kind === "secret-label") {
-      const next = words[i + 1];
-      if (next) {
-        const sameLine = Math.abs(next.bbox.y0 - word.bbox.y0) < 28;
-        const looksLikeValue =
-          OTP_CODE_RE.test(next.text.trim()) || next.text.trim().length >= 3;
-        if (sameLine && looksLikeValue) {
-          boxes.push({
-            x: Math.max(0, next.bbox.x0 - paddingPx),
-            y: Math.max(0, next.bbox.y0 - paddingPx),
-            width: Math.max(12, next.bbox.x1 - next.bbox.x0 + paddingPx * 2),
-            height: Math.max(12, next.bbox.y1 - next.bbox.y0 + paddingPx * 2),
-            kind: OTP_CODE_RE.test(next.text.trim()) ? "otp" : "secret-label",
-          });
+      const labelCenterY = (word.bbox.y0 + word.bbox.y1) / 2;
+      const lineHeight = Math.max(16, word.bbox.y1 - word.bbox.y0);
+      let prevRight = word.bbox.x1;
+      let redactedValues = 0;
+
+      for (let j = i + 1; j < words.length && redactedValues < 4; j += 1) {
+        const next = words[j];
+        if (!next) break;
+        const nextCenterY = (next.bbox.y0 + next.bbox.y1) / 2;
+        const sameLine = Math.abs(nextCenterY - labelCenterY) <= Math.max(24, lineHeight * 0.85);
+        const horizontalGap = next.bbox.x0 - prevRight;
+        if (!sameLine || horizontalGap > lineHeight * 6) break;
+
+        const trimmed = next.text.trim();
+        if (!trimmed) continue;
+
+        prevRight = Math.max(prevRight, next.bbox.x1);
+        if (SEPARATOR_TOKEN_RE.test(trimmed)) {
+          pushBox(j, next, "secret-label");
+          continue;
         }
+
+        pushBox(j, next, OTP_CODE_RE.test(trimmed) ? "otp" : "secret-label");
+        redactedValues += 1;
       }
     }
   }
