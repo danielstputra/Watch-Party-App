@@ -6,7 +6,6 @@ import {
 import {
   DirectUrlAdapter,
   LocalFileAdapter,
-  OPEN_MOVIES_CATALOG,
   VimeoAdapter,
   YouTubeAdapter,
   checkDurationMismatch,
@@ -20,7 +19,6 @@ import {
   isSubtitleWithinLimit,
   isSupportedSubtitleFileName,
   type MediaAdapter,
-  type OpenMovieItem,
 } from "@syncroom/adapters";
 import { formatTimecode } from "@syncroom/sync-engine";
 import { Button, ConnectedTabs, FloatingReactions, ToggleSwitch } from "@syncroom/ui";
@@ -438,18 +436,6 @@ export function RoomPage({
     setMediaError(
       "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
     );
-  };
-
-  const handleLoadOpenMovie = (movie: OpenMovieItem) => {
-    if (!canControl) return;
-    setMediaError(null);
-    sendMedia({
-      adapter: "direct-url",
-      mediaId: movie.url,
-      title: `${movie.title} (${movie.year})`,
-      durationSec: 0,
-    });
-    setMediaFeedback(`Memutar film terbuka: ${movie.title}`);
   };
 
   const handleSelectLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1327,37 +1313,6 @@ export function RoomPage({
                     Muat Video
                   </Button>
                 </form>
-
-                <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
-                  <h2 className="text-sm font-semibold">Katalog Film Terbuka (CC)</h2>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Film pendek berlisensi Creative Commons dari Blender Foundation untuk uji
-                    sinkronisasi instan.
-                  </p>
-                  <div className="space-y-2">
-                    {OPEN_MOVIES_CATALOG.map((movie) => (
-                      <button
-                        key={movie.id}
-                        type="button"
-                        disabled={!canControl}
-                        onClick={() => handleLoadOpenMovie(movie)}
-                        className="sr-focus w-full min-h-11 px-3 py-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-left flex items-center justify-between gap-2 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            {movie.title} ({movie.year})
-                          </div>
-                          <div className="text-xs text-[var(--text-secondary)] truncate">
-                            {movie.license}
-                          </div>
-                        </div>
-                        <span className="font-mono-time text-xs text-[var(--text-secondary)] shrink-0">
-                          {movie.durationLabel}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
                 <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
                   <h2 className="text-sm font-semibold">File Video Lokal</h2>
