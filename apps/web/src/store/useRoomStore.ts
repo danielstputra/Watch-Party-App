@@ -23,6 +23,7 @@ import { ScreenShareManager } from "../lib/screen-share.js";
 import type { OcrStatus } from "../lib/privacy-ocr.js";
 import { VoiceChatManager } from "../lib/voice-chat.js";
 import { FaceCamManager } from "../lib/face-cam.js";
+import { playChatNotificationSound } from "../lib/notification-sound.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
@@ -49,6 +50,9 @@ interface RoomStoreState {
   participants: Participant[];
   messages: ChatMessagePayload[];
   reactions: FloatingReactionItem[];
+  typingUsers: Record<string, string>;
+  unreadChatCount: number;
+  isChatTabOpen: boolean;
 
   media: MediaDescriptor | null;
   playback: PlaybackState;
@@ -85,6 +89,8 @@ interface RoomStoreState {
   sendControlSeek: (mediaTime: number, isPlaying?: boolean) => void;
   sendMedia: (media: MediaDescriptor) => void;
   sendChat: (text: string) => void;
+  sendTyping: (isTyping: boolean) => void;
+  setChatTabOpen: (isOpen: boolean) => void;
   sendReaction: (emoji: ReactionEmoji) => void;
   sendSettings: (settings: { controlMode?: ControlMode; waitForBuffering?: boolean }) => void;
   sendSubtitle: (label: string, vttContent: string) => void;
@@ -127,6 +133,15 @@ let isSoftSyncing = false;
 let screenManager: ScreenShareManager | null = null;
 let voiceManager: VoiceChatManager | null = null;
 let camManager: FaceCamManager | null = null;
+const typingExpiryTimers = new Map<string, number>();
+
+function clearTypingTimer(senderId: string): void {
+  const existing = typingExpiryTimers.get(senderId);
+  if (existing !== undefined) {
+    window.clearTimeout(existing);
+    typingExpiryTimers.delete(senderId);
+  }
+}
 
 function notifyAndroidForegroundService(action: "start" | "stop", roomId?: string): void {
   const cap = (
@@ -185,6 +200,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   participants: [],
   messages: [],
   reactions: [],
+  typingUsers: {},
+  unreadChatCount: 0,
+  isChatTabOpen: true,
 
   media: null,
   playback: DEFAULT_PLAYBACK,
@@ -394,9 +412,55 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
         }
 
         case "CHAT_MESSAGE": {
-          set((state) => ({
-            messages: [...state.messages.slice(-149), msg.message],
-          }));
+          const { selfId, isChatTabOpen } = get();
+          const isIncoming = !msg.message.isSystem && msg.message.senderId !== selfId;
+          if (isIncoming) {
+            playChatNotificationSound();
+            clearTypingTimer(msg.message.senderId);
+          }
+          set((state) => {
+            const nextTyping = isIncoming
+              ? Object.fromEntries(
+                  Object.entries(state.typingUsers).filter(([id]) => id !== msg.message.senderId)
+                )
+              : state.typingUsers;
+            return {
+              messages: [...state.messages.slice(-149), msg.message],
+              typingUsers: nextTyping,
+              unreadChatCount:
+                isIncoming && !isChatTabOpen
+                  ? state.unreadChatCount + 1
+                  : state.unreadChatCount,
+            };
+          });
+          break;
+        }
+
+        case "TYPING_STATE": {
+          if (msg.senderId === get().selfId) break;
+          clearTypingTimer(msg.senderId);
+          if (msg.isTyping) {
+            set((state) => ({
+              typingUsers: { ...state.typingUsers, [msg.senderId]: msg.senderName },
+            }));
+            const timer = window.setTimeout(() => {
+              typingExpiryTimers.delete(msg.senderId);
+              set((state) => {
+                if (!(msg.senderId in state.typingUsers)) return state;
+                const next = { ...state.typingUsers };
+                delete next[msg.senderId];
+                return { typingUsers: next };
+              });
+            }, 4500);
+            typingExpiryTimers.set(msg.senderId, timer);
+          } else {
+            set((state) => {
+              if (!(msg.senderId in state.typingUsers)) return state;
+              const next = { ...state.typingUsers };
+              delete next[msg.senderId];
+              return { typingUsers: next };
+            });
+          }
           break;
         }
 
@@ -591,6 +655,18 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     const trimmed = text.trim();
     if (!trimmed) return;
     get().send({ type: "CHAT_SEND", text: trimmed });
+    get().send({ type: "TYPING_STATE", isTyping: false });
+  },
+
+  sendTyping: (isTyping) => {
+    get().send({ type: "TYPING_STATE", isTyping });
+  },
+
+  setChatTabOpen: (isOpen) => {
+    set((state) => ({
+      isChatTabOpen: isOpen,
+      unreadChatCount: isOpen ? 0 : state.unreadChatCount,
+    }));
   },
 
   sendReaction: (emoji) => {

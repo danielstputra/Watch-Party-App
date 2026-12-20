@@ -208,6 +208,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     targetId: z.string().min(1).max(64),
     signal: RtcSignalPayloadSchema,
   }),
+  z.object({
+    type: z.literal("TYPING_STATE"),
+    isTyping: z.boolean(),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -303,6 +307,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     signal: RtcSignalPayloadSchema,
   }),
   z.object({
+    type: z.literal("TYPING_STATE"),
+    senderId: z.string(),
+    senderName: z.string(),
+    isTyping: z.boolean(),
+  }),
+  z.object({
     type: z.literal("ERROR"),
     code: ErrorCodeSchema,
     message: z.string(),
@@ -339,7 +349,7 @@ export const RoomInfoResponseSchema = z.object({
 });
 export type RoomInfoResponse = z.infer<typeof RoomInfoResponseSchema>;
 
-export const APP_VERSION = "1.0.14";
+export const APP_VERSION = "1.0.15";
 export const DEFAULT_GITHUB_REPO = "danielstputra/Watch-Party-App";
 
 export const ReleaseInfoResponseSchema = z.object({

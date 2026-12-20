@@ -163,6 +163,8 @@ export function RoomPage({
     participants,
     messages,
     reactions,
+    typingUsers,
+    unreadChatCount,
     media,
     playback,
     settings,
@@ -191,6 +193,8 @@ export function RoomPage({
     sendControlSeek,
     sendMedia,
     sendChat,
+    sendTyping,
+    setChatTabOpen,
     sendReaction,
     sendSettings,
     sendSubtitle,
@@ -821,9 +825,54 @@ export function RoomPage({
     e.preventDefault();
     const text = chatInput.trim();
     if (!text) return;
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    typingActiveRef.current = false;
     sendChat(text);
     setChatInput("");
   };
+
+  const typingStopTimerRef = useRef<number | null>(null);
+  const typingActiveRef = useRef(false);
+
+  const handleChatInputChange = (val: string) => {
+    setChatInput(val);
+    const hasText = val.trim().length > 0;
+    if (hasText && !typingActiveRef.current) {
+      typingActiveRef.current = true;
+      sendTyping(true);
+    }
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+    }
+    if (!hasText) {
+      if (typingActiveRef.current) {
+        typingActiveRef.current = false;
+        sendTyping(false);
+      }
+      return;
+    }
+    typingStopTimerRef.current = window.setTimeout(() => {
+      typingActiveRef.current = false;
+      sendTyping(false);
+    }, 2000);
+  };
+
+  useEffect(() => {
+    setChatTabOpen(activeTab === "chat" && !theaterMode);
+  }, [activeTab, theaterMode, setChatTabOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+      }
+    };
+  }, []);
+
+  const typingNames = Object.values(typingUsers);
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/room/${roomId}`;
@@ -1576,7 +1625,11 @@ export function RoomPage({
                   aria-pressed={!theaterMode}
                   aria-label={theaterMode ? "Tampilkan menu dan obrolan" : "Sembunyikan menu dan obrolan"}
                 >
-                  {theaterMode ? "Menu & Chat" : "Tutup Menu"}
+                  {theaterMode
+                    ? unreadChatCount > 0
+                      ? `Menu & Chat (${unreadChatCount})`
+                      : "Menu & Chat"
+                    : "Tutup Menu"}
                 </Button>
 
                 <Button
@@ -1653,7 +1706,7 @@ export function RoomPage({
               activeId={activeTab}
               onChange={(id) => setActiveTab(id as "chat" | "participants" | "media")}
               items={[
-                { id: "chat", label: "Obrolan" },
+                { id: "chat", label: "Obrolan", badge: unreadChatCount > 0 ? unreadChatCount : undefined },
                 { id: "participants", label: "Peserta", badge: participants.length },
                 { id: "media", label: "Media" },
               ]}
@@ -1706,6 +1759,25 @@ export function RoomPage({
                   )}
                 </div>
 
+                {typingNames.length > 0 && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="px-3 sm:px-4 py-1.5 flex items-center gap-2 text-xs text-[var(--text-secondary)] bg-[var(--surface-panel)] border-t border-[var(--border-subtle)] shrink-0"
+                  >
+                    <span className="inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:-0.3s]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:-0.15s]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-bounce" />
+                    </span>
+                    <span className="truncate">
+                      {typingNames.length === 1
+                        ? `${typingNames[0]} sedang mengetik...`
+                        : `${typingNames.slice(0, 2).join(", ")} sedang mengetik...`}
+                    </span>
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleChatSubmit}
                   className="sr-safe-bottom px-3 sm:px-4 py-3 lg:min-h-[72px] border-t border-[var(--border-subtle)] bg-[var(--surface-card)] flex items-center gap-2 shrink-0"
@@ -1718,7 +1790,7 @@ export function RoomPage({
                     type="text"
                     maxLength={500}
                     value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
+                    onChange={(e) => handleChatInputChange(e.target.value)}
                     placeholder="Tulis pesan..."
                     className="sr-input flex-1 px-3 text-sm min-w-0"
                   />

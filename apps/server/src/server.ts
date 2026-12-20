@@ -301,6 +301,7 @@ export async function createServer(config: ServerConfig = {}) {
         msg.type !== "RTC_SIGNAL" &&
         msg.type !== "VOICE_SIGNAL" &&
         msg.type !== "CAM_SIGNAL" &&
+        msg.type !== "TYPING_STATE" &&
         !roomManager.checkRateLimit(activeClient, 5)
       ) {
         sendJson(ws, {
@@ -612,6 +613,20 @@ export async function createServer(config: ServerConfig = {}) {
             fromName: activeClient.nickname,
             signal: msg.signal,
           });
+          break;
+        }
+
+        case "TYPING_STATE": {
+          for (const client of activeRoom.clients.values()) {
+            if (client.id !== activeClient.id) {
+              client.send({
+                type: "TYPING_STATE",
+                senderId: activeClient.id,
+                senderName: activeClient.nickname,
+                isTyping: msg.isTyping,
+              });
+            }
+          }
           break;
         }
 
