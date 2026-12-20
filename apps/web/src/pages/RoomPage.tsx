@@ -22,7 +22,7 @@ import {
 } from "@syncroom/adapters";
 import { formatTimecode } from "@syncroom/sync-engine";
 import { Button, ConnectedTabs, FloatingReactions, Modal, ToggleSwitch } from "@syncroom/ui";
-import { useRoomStore } from "../store/useRoomStore.js";
+import { useRoomStore, type CamOverlaySize } from "../store/useRoomStore.js";
 import {
   fetchRoomInfoApi,
   loadHostToken,
@@ -44,14 +44,24 @@ export interface RoomPageProps {
   onLeave: () => void;
 }
 
+const CAM_SIZE_CLASSES: Record<CamOverlaySize, string> = {
+  sm: "w-24 sm:w-28",
+  md: "w-32 sm:w-44",
+  lg: "w-44 sm:w-64",
+};
+
 function FaceCamTile({
   stream,
   label,
+  sizeClass,
   mirrored = false,
+  onExpand,
 }: {
   stream: MediaStream;
   label: string;
+  sizeClass: string;
   mirrored?: boolean;
+  onExpand: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -61,7 +71,13 @@ function FaceCamTile({
   }, [stream]);
 
   return (
-    <div className="relative w-24 sm:w-32 aspect-video rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black shadow-lg">
+    <button
+      type="button"
+      onClick={onExpand}
+      aria-label={`Perbesar kamera ${label}`}
+      title="Ketuk untuk memperbesar kamera"
+      className={`sr-focus relative ${sizeClass} aspect-video rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black shadow-lg cursor-pointer transition-transform hover:scale-[1.03] text-left`}
+    >
       <video
         ref={ref}
         autoPlay
@@ -72,6 +88,54 @@ function FaceCamTile({
       <span className="absolute bottom-1 left-1 max-w-[90%] truncate px-1.5 py-0.5 rounded bg-[var(--overlay-bg)] text-[10px] text-[#F3F4F6]">
         {label}
       </span>
+    </button>
+  );
+}
+
+function ExpandedCamView({
+  stream,
+  label,
+  mirrored = false,
+  onClose,
+}: {
+  stream: MediaStream;
+  label: string;
+  mirrored?: boolean;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    ref.current.srcObject = stream;
+    void ref.current.play().catch(() => undefined);
+  }, [stream]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="absolute inset-0 z-30 bg-black flex items-center justify-center">
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted
+        onClick={onClose}
+        className={`w-full h-full object-contain cursor-pointer ${mirrored ? "-scale-x-100" : ""}`}
+      />
+      <div className="sr-safe-top absolute top-3 left-3 px-3 py-1.5 rounded-[6px] bg-[var(--overlay-bg)] text-xs text-[#F3F4F6] border border-[var(--border-subtle)]">
+        Kamera: {label}
+      </div>
+      <div className="sr-safe-top absolute top-3 right-3">
+        <Button variant="secondary" size="sm" onClick={onClose}>
+          Kembali ke Overlay
+        </Button>
+      </div>
     </div>
   );
 }
@@ -113,6 +177,7 @@ export function RoomPage({
     localCamStream,
     remoteCamStreams,
     showCamOverlay,
+    camOverlaySize,
     connect,
     disconnect,
     sendControlPlay,
@@ -136,6 +201,7 @@ export function RoomPage({
     startCam,
     stopCam,
     setShowCamOverlay,
+    setCamOverlaySize,
     endRoom,
     evaluateDrift,
     clearError,
@@ -172,6 +238,7 @@ export function RoomPage({
   const [theaterMode, setTheaterMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
+  const [expandedCamId, setExpandedCamId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -1161,7 +1228,13 @@ export function RoomPage({
                 }`}
               >
                 {localCamStream && (
-                  <FaceCamTile stream={localCamStream} label="Anda" mirrored />
+                  <FaceCamTile
+                    stream={localCamStream}
+                    label="Anda"
+                    sizeClass={CAM_SIZE_CLASSES[camOverlaySize]}
+                    mirrored
+                    onExpand={() => setExpandedCamId("self")}
+                  />
                 )}
                 {Object.entries(remoteCamStreams).map(([peerId, stream]) => {
                   const p = participants.find((item) => item.id === peerId);
@@ -1170,10 +1243,29 @@ export function RoomPage({
                       key={peerId}
                       stream={stream}
                       label={p?.nickname ?? "Peserta"}
+                      sizeClass={CAM_SIZE_CLASSES[camOverlaySize]}
+                      onExpand={() => setExpandedCamId(peerId)}
                     />
                   );
                 })}
               </div>
+            )}
+
+            {/* Full Cam Expanded View */}
+            {expandedCamId === "self" && localCamStream && (
+              <ExpandedCamView
+                stream={localCamStream}
+                label="Anda"
+                mirrored
+                onClose={() => setExpandedCamId(null)}
+              />
+            )}
+            {expandedCamId && expandedCamId !== "self" && remoteCamStreams[expandedCamId] && (
+              <ExpandedCamView
+                stream={remoteCamStreams[expandedCamId]}
+                label={participants.find((item) => item.id === expandedCamId)?.nickname ?? "Peserta"}
+                onClose={() => setExpandedCamId(null)}
+              />
             )}
           </div>
 
@@ -1489,8 +1581,37 @@ export function RoomPage({
                     checked={showCamOverlay}
                     onChange={setShowCamOverlay}
                     label="Tampilkan Overlay Kamera"
-                    description="Menampilkan kotak wajah kecil di pojok kanan atas video."
+                    description="Menampilkan kotak wajah kecil di pojok kanan atas video. Ketuk kamera untuk mode penuh."
                   />
+                  {showCamOverlay && (
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-medium text-[var(--text-secondary)]">
+                        Ukuran overlay kamera
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            { id: "sm", label: "Kecil" },
+                            { id: "md", label: "Sedang" },
+                            { id: "lg", label: "Besar" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setCamOverlaySize(opt.id)}
+                            className={`sr-focus min-h-11 rounded-[6px] border text-xs font-medium cursor-pointer transition-colors ${
+                              camOverlaySize === opt.id
+                                ? "border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <ToggleSwitch
                     id="setting-auto-ducking"
                     checked={autoDucking}

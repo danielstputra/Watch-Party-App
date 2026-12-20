@@ -25,6 +25,7 @@ import { FaceCamManager } from "../lib/face-cam.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
+export type CamOverlaySize = "sm" | "md" | "lg";
 
 interface RoomStoreState {
   status: ConnectionStatus;
@@ -64,6 +65,7 @@ interface RoomStoreState {
   localCamStream: MediaStream | null;
   remoteCamStreams: Record<string, MediaStream>;
   showCamOverlay: boolean;
+  camOverlaySize: CamOverlaySize;
 
   connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
   disconnect: () => void;
@@ -89,6 +91,7 @@ interface RoomStoreState {
   startCam: () => Promise<void>;
   stopCam: () => void;
   setShowCamOverlay: (enabled: boolean) => void;
+  setCamOverlaySize: (size: CamOverlaySize) => void;
   endRoom: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
@@ -197,6 +200,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   localCamStream: null,
   remoteCamStreams: {},
   showCamOverlay: true,
+  camOverlaySize: "md",
 
   connect: ({ roomId, nickname, pin }) => {
     // Clean up any existing connection first
@@ -683,6 +687,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   setShowCamOverlay: (enabled) => {
     set({ showCamOverlay: enabled });
+  },
+
+  setCamOverlaySize: (size) => {
+    set({ camOverlaySize: size });
   },
 
   endRoom: () => {
