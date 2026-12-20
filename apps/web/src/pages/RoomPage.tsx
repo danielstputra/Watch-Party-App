@@ -1471,7 +1471,7 @@ export function RoomPage({
         } min-h-0 overflow-hidden`}
       >
         {/* Left: Video Stage & Transport Controls */}
-        <section className="flex flex-col min-w-0 min-h-0 bg-[var(--canvas)]">
+        <section className="flex flex-col min-w-0 min-h-0 h-full overflow-hidden bg-[var(--canvas)]">
           {/* Notification banners for real states */}
           {errorMessage && (
             <div
@@ -1556,8 +1556,8 @@ export function RoomPage({
             className={`${
               theaterMode
                 ? "relative flex-1 min-h-0"
-                : "sticky top-0 lg:relative aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0"
-            } z-20 w-full bg-black overflow-hidden border-b border-[var(--border-subtle)] lg:border-b-0`}
+                : "sticky top-0 md:relative aspect-video md:aspect-auto md:flex-1 md:min-h-0"
+            } z-20 w-full bg-black overflow-hidden border-b border-[var(--border-subtle)] md:border-b-0`}
           >
             <div
               ref={playerContainerRef}
@@ -2388,7 +2388,7 @@ export function RoomPage({
                 role="tabpanel"
                 id="tabpanel-participants"
                 aria-labelledby="tab-participants"
-                className="flex-1 overflow-y-auto p-4 space-y-5"
+                className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5"
               >
                 <ul className="space-y-2">
                   {participants.map((p) => (
@@ -2588,7 +2588,7 @@ export function RoomPage({
                 role="tabpanel"
                 id="tabpanel-media"
                 aria-labelledby="tab-media"
-                className="flex-1 overflow-y-auto p-4 space-y-5"
+                className="flex-1 min-h-0 overflow-y-auto p-4 space-y-5"
               >
                 {mediaFeedback && (
                   <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
