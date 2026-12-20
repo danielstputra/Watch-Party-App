@@ -52,6 +52,11 @@ export interface RoomPageProps {
 
 const CAM_OVERLAY_EDGE_PAD = 8;
 const DRAG_THRESHOLD_PX = 6;
+const CHAT_EMOJIS = [
+  "😂", "❤️", "🥰", "😘", "😍", "🤣", "😊", "🥺",
+  "😭", "🔥", "👏", "😮", "👍", "🍿", "🎬", "✨",
+  "💕", "🫶", "🤗", "🌙", "😴", "🙏", "💯", "🎉",
+] as const;
 
 function FaceCamTile({
   stream,
@@ -289,6 +294,7 @@ export function RoomPage({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
   const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const fullscreenChatEndRef = useRef<HTMLDivElement>(null);
 
   const canControl = isHost || settings.controlMode === "democracy";
@@ -904,6 +910,11 @@ export function RoomPage({
     typingActiveRef.current = false;
     sendChat(text);
     setChatInput("");
+    setEmojiPickerOpen(false);
+  };
+
+  const handleInsertEmoji = (emoji: string) => {
+    handleChatInputChange(`${chatInput}${emoji}`);
   };
 
   const typingStopTimerRef = useRef<number | null>(null);
@@ -1582,10 +1593,39 @@ export function RoomPage({
                   </div>
                 )}
 
+                {emojiPickerOpen && (
+                  <div
+                    role="group"
+                    aria-label="Pilih emoji"
+                    className="px-2.5 py-2 border-t border-white/10 bg-[#0F1115]/95 grid grid-cols-8 gap-1 shrink-0"
+                  >
+                    {CHAT_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => handleInsertEmoji(emoji)}
+                        aria-label={`Sisipkan emoji ${emoji}`}
+                        className="sr-focus min-h-8 rounded hover:bg-white/10 text-base cursor-pointer flex items-center justify-center"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleChatSubmit}
                   className="sr-safe-bottom px-2.5 py-2 border-t border-white/10 flex items-center gap-1.5 shrink-0"
                 >
+                  <button
+                    type="button"
+                    onClick={() => setEmojiPickerOpen((v) => !v)}
+                    aria-label="Pilih emoji"
+                    aria-expanded={emojiPickerOpen}
+                    className="sr-focus min-h-10 min-w-10 rounded-[6px] border border-white/15 bg-black/40 text-base hover:bg-white/10 cursor-pointer shrink-0 flex items-center justify-center"
+                  >
+                    😊
+                  </button>
                   <label htmlFor="fullscreen-chat-input" className="sr-only">
                     Tulis pesan obrolan layar penuh
                   </label>
@@ -2019,10 +2059,39 @@ export function RoomPage({
                   </div>
                 )}
 
+                {emojiPickerOpen && (
+                  <div
+                    role="group"
+                    aria-label="Pilih emoji"
+                    className="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] grid grid-cols-8 gap-1 shrink-0"
+                  >
+                    {CHAT_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => handleInsertEmoji(emoji)}
+                        aria-label={`Sisipkan emoji ${emoji}`}
+                        className="sr-focus min-h-9 rounded hover:bg-[var(--surface-hover)] text-lg cursor-pointer flex items-center justify-center"
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleChatSubmit}
                   className="sr-safe-bottom px-3 sm:px-4 py-3 lg:min-h-[72px] border-t border-[var(--border-subtle)] bg-[var(--surface-card)] flex items-center gap-2 shrink-0"
                 >
+                  <button
+                    type="button"
+                    onClick={() => setEmojiPickerOpen((v) => !v)}
+                    aria-label="Pilih emoji"
+                    aria-expanded={emojiPickerOpen}
+                    className="sr-focus min-h-11 min-w-11 rounded-[6px] border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-lg cursor-pointer shrink-0 flex items-center justify-center"
+                  >
+                    😊
+                  </button>
                   <label htmlFor="chat-input" className="sr-only">
                     Tulis pesan obrolan
                   </label>
