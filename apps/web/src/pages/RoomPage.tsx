@@ -21,7 +21,7 @@ import {
   type MediaAdapter,
 } from "@syncroom/adapters";
 import { formatTimecode } from "@syncroom/sync-engine";
-import { Button, ConnectedTabs, FloatingReactions, ToggleSwitch } from "@syncroom/ui";
+import { Button, ConnectedTabs, FloatingReactions, Modal, ToggleSwitch } from "@syncroom/ui";
 import { useRoomStore } from "../store/useRoomStore.js";
 import {
   fetchRoomInfoApi,
@@ -57,6 +57,7 @@ export function RoomPage({
     isHost,
     errorMessage,
     errorCode,
+    roomEndedReason,
     participants,
     messages,
     reactions,
@@ -85,6 +86,7 @@ export function RoomPage({
     sendLocalMediaStatus,
     startScreenShare,
     stopScreenShare,
+    endRoom,
     evaluateDrift,
     clearError,
   } = useRoomStore();
@@ -120,6 +122,7 @@ export function RoomPage({
   const [theaterMode, setTheaterMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -683,6 +686,23 @@ export function RoomPage({
     );
   }
 
+  if (status === "ended") {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-6 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <div className="w-full max-w-md rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center space-y-4">
+          <h1 className="text-xl font-semibold">Siaran telah diakhiri</h1>
+          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+            {roomEndedReason ??
+              "Host telah mematikan siaran dan menutup ruang ini. Seluruh data ruang sementara sudah dihapus dari server."}
+          </p>
+          <Button variant="primary" onClick={onLeave} className="w-full">
+            Kembali ke Beranda
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   if (roomExists === false || errorCode === "ROOM_NOT_FOUND") {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center p-6 bg-[var(--canvas)] text-[var(--text-primary)]">
@@ -851,6 +871,11 @@ export function RoomPage({
             <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
               QR Code
             </Button>
+            {isHost && (
+              <Button variant="danger" size="sm" onClick={() => setEndConfirmOpen(true)}>
+                Akhiri
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => setTheaterMode((v) => !v)}
@@ -1463,6 +1488,29 @@ export function RoomPage({
         roomId={roomId}
         hasPin={settings.hasPin}
       />
+
+      <Modal
+        open={endConfirmOpen}
+        onClose={() => setEndConfirmOpen(false)}
+        title="Akhiri siaran ruang ini?"
+        description="Semua peserta yang bergabung akan melihat pemberitahuan bahwa host telah mematikan siaran, dan ruang langsung dihapus dari memori server."
+      >
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Button
+            variant="danger"
+            className="flex-1"
+            onClick={() => {
+              setEndConfirmOpen(false);
+              endRoom();
+            }}
+          >
+            Ya, Akhiri Siaran
+          </Button>
+          <Button variant="secondary" onClick={() => setEndConfirmOpen(false)}>
+            Batal
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

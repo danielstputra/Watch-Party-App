@@ -21,7 +21,7 @@ import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
 import { ScreenShareManager } from "../lib/screen-share.js";
 
-export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed";
+export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
 
 interface RoomStoreState {
@@ -32,6 +32,7 @@ interface RoomStoreState {
   isHost: boolean;
   errorMessage: string | null;
   errorCode: string | null;
+  roomEndedReason: string | null;
 
   participants: Participant[];
   messages: ChatMessagePayload[];
@@ -67,6 +68,7 @@ interface RoomStoreState {
   sendLocalMediaStatus: (ready: boolean, mismatch: boolean) => void;
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => void;
+  endRoom: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
 }
@@ -118,6 +120,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   isHost: false,
   errorMessage: null,
   errorCode: null,
+  roomEndedReason: null,
 
   participants: [],
   messages: [],
@@ -164,6 +167,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       nickname,
       errorMessage: null,
       errorCode: null,
+      roomEndedReason: null,
       syncHealth: "idle",
     });
 
@@ -304,6 +308,22 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
           if (screenManager) {
             void screenManager.handleSignal(msg.fromId, msg.signal).catch(() => undefined);
           }
+          break;
+        }
+
+        case "ROOM_ENDED": {
+          clearTimers();
+          screenManager?.stopLocalShare();
+          screenManager = null;
+          set({
+            status: "ended",
+            roomEndedReason: msg.reason,
+            screenSharerId: null,
+            screenSharerName: null,
+            screenStream: null,
+            media: null,
+            syncHealth: "idle",
+          });
           break;
         }
 
@@ -457,6 +477,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     screenManager?.stopLocalShare();
     get().send({ type: "SCREEN_SHARE_STATE", isSharing: false });
     set({ screenSharerId: null, screenSharerName: null, screenStream: null });
+  },
+
+  endRoom: () => {
+    screenManager?.stopLocalShare();
+    get().send({ type: "END_ROOM" });
   },
 
   evaluateDrift: (localTimeSec, durationSec) => {

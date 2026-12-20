@@ -128,4 +128,29 @@ describe("RoomManager", () => {
     }
     expect(rm.checkRateLimit(join.client, 5)).toBe(false);
   });
+
+  it("ends room immediately and broadcasts ROOM_ENDED to all participants", () => {
+    const rm = new RoomManager();
+    managers.push(rm);
+    const created = rm.createRoom();
+    const guestEvents: string[] = [];
+
+    const host = rm.joinRoom({
+      roomId: created.roomId,
+      nickname: "Sari",
+      hostToken: created.hostToken,
+      send: () => undefined,
+    });
+    const guest = rm.joinRoom({
+      roomId: created.roomId,
+      nickname: "Budi",
+      send: (msg) => guestEvents.push(msg.type),
+    });
+
+    if (!host.ok || !guest.ok) throw new Error("join failed");
+    const ended = rm.endRoom(created.roomId, host.client);
+    expect(ended).toBe(true);
+    expect(rm.getRoomCount()).toBe(0);
+    expect(guestEvents).toContain("ROOM_ENDED");
+  });
 });

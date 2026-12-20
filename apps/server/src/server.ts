@@ -566,6 +566,23 @@ export async function createServer(config: ServerConfig = {}) {
           });
           break;
         }
+
+        case "END_ROOM": {
+          if (!activeClient.isHost) {
+            sendJson(ws, {
+              type: "ERROR",
+              code: "NOT_AUTHORIZED",
+              message: "Hanya host yang dapat mengakhiri siaran ruang ini.",
+            });
+            return;
+          }
+          const endedRoomId = activeRoom.id;
+          roomManager.endRoom(endedRoomId, activeClient);
+          app.log.info({ roomId: endedRoomId }, "Room ended explicitly by host");
+          activeRoom = null;
+          activeClient = null;
+          break;
+        }
       }
     });
 

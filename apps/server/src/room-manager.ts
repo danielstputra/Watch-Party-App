@@ -439,6 +439,28 @@ export class RoomManager {
     return true;
   }
 
+  endRoom(roomId: string, hostClient: ConnectedClient): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room) return false;
+    if (room.cleanupTimer) {
+      clearTimeout(room.cleanupTimer);
+      room.cleanupTimer = null;
+    }
+    if (room.hostTransferTimer) {
+      clearTimeout(room.hostTransferTimer);
+      room.hostTransferTimer = null;
+    }
+    this.broadcast(room, {
+      type: "ROOM_ENDED",
+      hostName: hostClient.nickname,
+      reason: `Host (${hostClient.nickname}) telah mematikan siaran dan menutup ruang ini.`,
+    });
+    room.clients.clear();
+    this.rooms.delete(roomId);
+    this.onRoomExpired?.(roomId);
+    return true;
+  }
+
   dispose(): void {
     for (const room of this.rooms.values()) {
       if (room.cleanupTimer) clearTimeout(room.cleanupTimer);

@@ -183,6 +183,9 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     targetId: z.string().min(1).max(64),
     signal: RtcSignalPayloadSchema,
   }),
+  z.object({
+    type: z.literal("END_ROOM"),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -259,6 +262,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     fromId: z.string(),
     fromName: z.string(),
     signal: RtcSignalPayloadSchema,
+  }),
+  z.object({
+    type: z.literal("ROOM_ENDED"),
+    hostName: z.string(),
+    reason: z.string(),
   }),
   z.object({
     type: z.literal("ERROR"),

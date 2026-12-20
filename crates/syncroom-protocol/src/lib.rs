@@ -211,6 +211,7 @@ pub enum ClientMessage {
         target_id: String,
         signal: RtcSignalPayload,
     },
+    EndRoom,
 }
 
 #[derive(Debug, Clone, Serialize)]
