@@ -88,6 +88,24 @@ export async function fetchRoomInfoApi(roomId: string): Promise<RoomInfoResponse
   throw new Error("Tidak bisa memeriksa status ruang. Periksa koneksi ke server.");
 }
 
+export async function fetchMediaTitleApi(
+  adapter: "youtube" | "vimeo",
+  mediaId: string
+): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `${getApiBaseUrl()}/api/oembed?adapter=${encodeURIComponent(adapter)}&id=${encodeURIComponent(mediaId)}`
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { title?: unknown };
+    return typeof json.title === "string" && json.title.trim().length > 0
+      ? json.title.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLatestReleaseApi(): Promise<ReleaseInfoResponse | null> {
   try {
     const res = await fetch(`${getApiBaseUrl()}/api/version`, { cache: "no-store" });

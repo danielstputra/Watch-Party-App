@@ -28,6 +28,7 @@ import {
   useRoomStore,
 } from "../store/useRoomStore.js";
 import {
+  fetchMediaTitleApi,
   fetchRoomInfoApi,
   loadHostToken,
   loadNickname,
@@ -248,6 +249,7 @@ export function RoomPage({
   const [chatInput, setChatInput] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [mediaFeedback, setMediaFeedback] = useState<string | null>(null);
+  const [resolvingMedia, setResolvingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
   const [mismatchWarning, setMismatchWarning] = useState<string | null>(null);
@@ -836,7 +838,7 @@ export function RoomPage({
         media: {
           adapter: "youtube" as const,
           mediaId: ytId,
-          title: `YouTube (${ytId})`,
+          title: "Video YouTube",
           durationSec: 0,
         },
         label: "Video YouTube",
@@ -849,7 +851,7 @@ export function RoomPage({
         media: {
           adapter: "vimeo" as const,
           mediaId: vimeoId,
-          title: `Vimeo (${vimeoId})`,
+          title: "Video Vimeo",
           durationSec: 0,
         },
         label: "Video Vimeo",
@@ -873,30 +875,53 @@ export function RoomPage({
     return null;
   };
 
-  const handleLoadYouTube = (e: React.FormEvent) => {
+  const resolveMediaWithTitle = async (rawUrl: string) => {
+    const parsed = parseMediaFromUrl(rawUrl);
+    if (!parsed) return null;
+    if (parsed.media.adapter === "youtube" || parsed.media.adapter === "vimeo") {
+      const realTitle = await fetchMediaTitleApi(parsed.media.adapter, parsed.media.mediaId);
+      if (realTitle) {
+        return {
+          ...parsed,
+          media: { ...parsed.media, title: realTitle },
+        };
+      }
+    }
+    return parsed;
+  };
+
+  const handleLoadYouTube = async (e: React.FormEvent) => {
     e.preventDefault();
     setMediaError(null);
     setMediaFeedback(null);
 
-    const parsed = parseMediaFromUrl(youtubeUrl.trim());
-    if (!parsed) {
+    const rawUrl = youtubeUrl.trim();
+    if (!parseMediaFromUrl(rawUrl)) {
       setMediaError(
         "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
       );
       return;
     }
 
-    sendMedia(parsed.media);
-    setYoutubeUrl("");
-    setMediaFeedback(`${parsed.label} dimuat untuk seluruh peserta.`);
+    setResolvingMedia(true);
+    try {
+      const resolved = await resolveMediaWithTitle(rawUrl);
+      if (!resolved) return;
+      sendMedia(resolved.media);
+      setYoutubeUrl("");
+      setMediaFeedback(`${resolved.media.title} dimuat untuk seluruh peserta.`);
+    } finally {
+      setResolvingMedia(false);
+    }
   };
 
-  const handleAddToPlaylist = () => {
+  const handleAddToPlaylist = async () => {
     setMediaError(null);
     setMediaFeedback(null);
 
-    const parsed = parseMediaFromUrl(youtubeUrl.trim());
-    if (!parsed) {
+    const rawUrl = youtubeUrl.trim();
+    const initial = parseMediaFromUrl(rawUrl);
+    if (!initial) {
       setMediaError(
         "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
       );
@@ -905,17 +930,24 @@ export function RoomPage({
 
     const isDuplicate = playlist.some(
       (item) =>
-        item.media.adapter === parsed.media.adapter &&
-        item.media.mediaId === parsed.media.mediaId
+        item.media.adapter === initial.media.adapter &&
+        item.media.mediaId === initial.media.mediaId
     );
     if (isDuplicate) {
       setMediaError("Video tersebut sudah ada di dalam playlist.");
       return;
     }
 
-    addToPlaylist(parsed.media);
-    setYoutubeUrl("");
-    setMediaFeedback(`${parsed.label} ditambahkan ke playlist.`);
+    setResolvingMedia(true);
+    try {
+      const resolved = await resolveMediaWithTitle(rawUrl);
+      if (!resolved) return;
+      addToPlaylist(resolved.media);
+      setYoutubeUrl("");
+      setMediaFeedback(`"${resolved.media.title}" ditambahkan ke playlist.`);
+    } finally {
+      setResolvingMedia(false);
+    }
   };
 
   const handleSelectLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1533,7 +1565,7 @@ export function RoomPage({
                   <>
                     Diputar:{" "}
                     <span className="text-[var(--text-primary)] font-medium">
-                      {media?.title ?? media?.mediaId}
+                      {media?.title ?? "Video"}
                     </span>
                     {subtitle && (
                       <span className="ml-2 text-[var(--accent)]">
@@ -1759,7 +1791,7 @@ export function RoomPage({
                         >
                           <div className="min-w-0 flex-1">
                             <p className="text-xs font-medium truncate text-[#F3F4F6]">
-                              {idx + 1}. {item.media.title ?? item.media.mediaId}
+                              {idx + 1}. {item.media.title ?? "Video"}
                             </p>
                             <p className="text-[11px] text-[#9CA3AF] truncate">
                               {isCurrent ? "Sedang diputar · " : ""}
@@ -1778,7 +1810,7 @@ export function RoomPage({
                               <button
                                 type="button"
                                 onClick={() => removeFromPlaylist(item.id)}
-                                aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
+                                aria-label={`Hapus ${item.media.title ?? "video"}`}
                                 className="sr-focus min-h-8 min-w-8 rounded border border-red-500/40 bg-red-500/15 text-red-300 text-xs font-semibold cursor-pointer"
                               >
                                 ×
@@ -2623,16 +2655,16 @@ export function RoomPage({
                       variant="primary"
                       size="sm"
                       className="flex-1"
-                      disabled={!canControl}
+                      disabled={!canControl || resolvingMedia}
                     >
-                      Muat Video
+                      {resolvingMedia ? "Memuat..." : "Muat Video"}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
                       size="sm"
-                      disabled={!canControl}
-                      onClick={handleAddToPlaylist}
+                      disabled={!canControl || resolvingMedia}
+                      onClick={() => void handleAddToPlaylist()}
                     >
                       + Playlist
                     </Button>
@@ -2679,7 +2711,7 @@ export function RoomPage({
                           >
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-medium truncate text-[var(--text-primary)]">
-                                {idx + 1}. {item.media.title ?? item.media.mediaId}
+                                {idx + 1}. {item.media.title ?? "Video"}
                               </p>
                               <p className="text-[11px] text-[var(--text-secondary)] truncate">
                                 {isCurrent ? "Sedang diputar · " : ""}
@@ -2691,7 +2723,7 @@ export function RoomPage({
                                 <button
                                   type="button"
                                   onClick={() => playPlaylistItem(item.id)}
-                                  aria-label={`Putar ${item.media.title ?? item.media.mediaId}`}
+                                  aria-label={`Putar ${item.media.title ?? "video"}`}
                                   className="sr-focus min-h-8 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-[11px] font-medium cursor-pointer"
                                 >
                                   {isCurrent ? "Ulang" : "Putar"}
@@ -2699,7 +2731,7 @@ export function RoomPage({
                                 <button
                                   type="button"
                                   onClick={() => removeFromPlaylist(item.id)}
-                                  aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
+                                  aria-label={`Hapus ${item.media.title ?? "video"}`}
                                   className="sr-focus min-h-8 min-w-8 rounded border border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)] text-xs font-semibold cursor-pointer"
                                 >
                                   ×

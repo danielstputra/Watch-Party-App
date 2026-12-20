@@ -135,6 +135,63 @@ export async function createServer(config: ServerConfig = {}) {
     }
   });
 
+  const oembedTitleCache = new Map<string, string>();
+  const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{6,20}$/;
+  const VIMEO_ID_RE = /^\d{5,15}$/;
+
+  app.get("/api/oembed", async (request, reply) => {
+    const query = request.query as { adapter?: string; id?: string };
+    const adapter = query.adapter === "youtube" || query.adapter === "vimeo" ? query.adapter : null;
+    const id = typeof query.id === "string" ? query.id.trim() : "";
+
+    if (!adapter || !id) {
+      return reply.code(400).send({ title: null });
+    }
+    if (adapter === "youtube" && !YOUTUBE_ID_RE.test(id)) {
+      return reply.code(400).send({ title: null });
+    }
+    if (adapter === "vimeo" && !VIMEO_ID_RE.test(id)) {
+      return reply.code(400).send({ title: null });
+    }
+
+    const cacheKey = `${adapter}:${id}`;
+    const cached = oembedTitleCache.get(cacheKey);
+    if (cached) {
+      return { title: cached };
+    }
+
+    const oembedUrl =
+      adapter === "youtube"
+        ? `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`
+        : `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(`https://vimeo.com/${id}`)}`;
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(oembedUrl, {
+        headers: { Accept: "application/json", "User-Agent": "LDR-Room-Server" },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return { title: null };
+      const json = (await res.json()) as { title?: unknown };
+      const title =
+        typeof json.title === "string" && json.title.trim().length > 0
+          ? json.title.trim().slice(0, 180)
+          : null;
+      if (title) {
+        if (oembedTitleCache.size >= 500) {
+          const firstKey = oembedTitleCache.keys().next().value;
+          if (firstKey) oembedTitleCache.delete(firstKey);
+        }
+        oembedTitleCache.set(cacheKey, title);
+      }
+      return { title };
+    } catch {
+      return { title: null };
+    }
+  });
+
   app.post("/api/rooms", async (request, reply) => {
     const parsed = CreateRoomRequestSchema.safeParse(request.body ?? {});
     if (!parsed.success) {
