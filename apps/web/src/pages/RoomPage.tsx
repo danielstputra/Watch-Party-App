@@ -71,6 +71,7 @@ export function RoomPage({
     screenSharerId,
     screenSharerName,
     screenStream,
+    privacyBlurEnabled,
     inVoice,
     isMicMuted,
     isAnyoneSpeaking,
@@ -90,6 +91,7 @@ export function RoomPage({
     sendLocalMediaStatus,
     startScreenShare,
     stopScreenShare,
+    setPrivacyBlurEnabled,
     joinVoice,
     leaveVoice,
     toggleMicMute,
@@ -1494,16 +1496,26 @@ export function RoomPage({
                     audionya secara langsung ke seluruh peserta ruang.
                   </p>
                   {screenShareCapable ? (
-                    <Button
-                      type="button"
-                      variant={isSelfSharing ? "danger" : "secondary"}
-                      size="sm"
-                      className="w-full"
-                      disabled={!canControl && !isSelfSharing}
-                      onClick={() => void handleToggleScreenShare()}
-                    >
-                      {isSelfSharing ? "Hentikan Berbagi Layar" : "Bagikan Layar / Tab"}
-                    </Button>
+                    <div className="space-y-2.5">
+                      <ToggleSwitch
+                        id="setting-privacy-blur"
+                        checked={privacyBlurEnabled}
+                        onChange={setPrivacyBlurEnabled}
+                        disabled={isSelfSharing}
+                        label="Sensor Privasi Otomatis (OCR)"
+                        description="Memindai lokal di perangkat host untuk mem-blur nomor HP, email, NIK, kartu, OTP, dan password (±1 detik)."
+                      />
+                      <Button
+                        type="button"
+                        variant={isSelfSharing ? "danger" : "secondary"}
+                        size="sm"
+                        className="w-full"
+                        disabled={!canControl && !isSelfSharing}
+                        onClick={() => void handleToggleScreenShare()}
+                      >
+                        {isSelfSharing ? "Hentikan Berbagi Layar" : "Bagikan Layar / Tab"}
+                      </Button>
+                    </div>
                   ) : (
                     <p className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                       Berbagi layar dimulai dari browser desktop (Chrome, Edge, atau Firefox). Di HP

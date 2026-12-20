@@ -1,4 +1,5 @@
 import type { RtcSignalPayload } from "@syncroom/protocol";
+import { PrivacyBlurPipeline } from "./privacy-ocr.js";
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -28,6 +29,7 @@ export function isScreenShareSupported(): boolean {
 export class ScreenShareManager {
   private readonly callbacks: ScreenShareCallbacks;
   private localStream: MediaStream | null = null;
+  private privacyPipeline: PrivacyBlurPipeline | null = null;
   private peers = new Map<string, RTCPeerConnection>();
   private restartTimers = new Map<string, number>();
 
@@ -39,42 +41,52 @@ export class ScreenShareManager {
     return this.localStream;
   }
 
-  async startLocalShare(): Promise<MediaStream> {
+  async startLocalShare(enablePrivacyBlur = false): Promise<MediaStream> {
     if (!isScreenShareSupported()) {
       throw new Error(
         "Berbagi layar tidak didukung di browser/perangkat ini. Gunakan browser desktop (Chrome, Edge, atau Firefox)."
       );
     }
 
-    let stream: MediaStream;
+    let rawStream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
+      rawStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
           frameRate: { ideal: 30, max: 30 },
         },
         audio: true,
       });
     } catch {
-      stream = await navigator.mediaDevices.getDisplayMedia({
+      rawStream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: false,
       });
     }
 
-    this.localStream = stream;
-
-    const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) {
-      videoTrack.onended = () => {
+    const rawVideoTrack = rawStream.getVideoTracks()[0];
+    if (rawVideoTrack) {
+      rawVideoTrack.onended = () => {
         this.stopLocalShare();
         this.callbacks.onLocalStopped();
       };
     }
 
-    return stream;
+    let streamToShare = rawStream;
+    if (enablePrivacyBlur) {
+      const pipeline = new PrivacyBlurPipeline(rawStream);
+      this.privacyPipeline = pipeline;
+      streamToShare = await pipeline.start();
+    }
+
+    this.localStream = streamToShare;
+    return streamToShare;
   }
 
   stopLocalShare(): void {
+    if (this.privacyPipeline) {
+      this.privacyPipeline.stop();
+      this.privacyPipeline = null;
+    }
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => track.stop());
       this.localStream = null;

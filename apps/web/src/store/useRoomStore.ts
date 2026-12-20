@@ -52,6 +52,7 @@ interface RoomStoreState {
   screenSharerId: string | null;
   screenSharerName: string | null;
   screenStream: MediaStream | null;
+  privacyBlurEnabled: boolean;
 
   inVoice: boolean;
   isMicMuted: boolean;
@@ -74,6 +75,7 @@ interface RoomStoreState {
   sendLocalMediaStatus: (ready: boolean, mismatch: boolean) => void;
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => void;
+  setPrivacyBlurEnabled: (enabled: boolean) => void;
   joinVoice: () => Promise<void>;
   leaveVoice: () => void;
   toggleMicMute: () => void;
@@ -174,6 +176,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   screenSharerId: null,
   screenSharerName: null,
   screenStream: null,
+  privacyBlurEnabled: false,
 
   inVoice: false,
   isMicMuted: false,
@@ -536,7 +539,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     if (!screenManager) {
       throw new Error("Koneksi ruang belum siap. Tunggu sampai status Tersinkron.");
     }
-    const stream = await screenManager.startLocalShare();
+    const stream = await screenManager.startLocalShare(get().privacyBlurEnabled);
     const { selfId, nickname, participants } = get();
     set({
       screenSharerId: selfId,
@@ -549,6 +552,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
         await screenManager.callPeer(p.id).catch(() => undefined);
       }
     }
+  },
+
+  setPrivacyBlurEnabled: (enabled) => {
+    set({ privacyBlurEnabled: enabled });
   },
 
   stopScreenShare: () => {
