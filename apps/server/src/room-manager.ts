@@ -44,6 +44,8 @@ export interface Room {
   recentMessages: ChatMessagePayload[];
   cleanupTimer: ReturnType<typeof setTimeout> | null;
   hostTransferTimer: ReturnType<typeof setTimeout> | null;
+  screenSharerId: string | null;
+  screenSharerName: string | null;
   createdAt: number;
 }
 
@@ -123,6 +125,8 @@ export class RoomManager {
       recentMessages: [],
       cleanupTimer: null,
       hostTransferTimer: null,
+      screenSharerId: null,
+      screenSharerName: null,
       createdAt: Date.now(),
     };
 
@@ -301,6 +305,16 @@ export class RoomManager {
       type: "PARTICIPANTS_UPDATED",
       participants: this.getParticipants(room),
     });
+
+    if (room.screenSharerId === leftClient.id) {
+      room.screenSharerId = null;
+      room.screenSharerName = null;
+      this.broadcast(room, {
+        type: "SCREEN_SHARE_STATE",
+        sharerId: null,
+        sharerName: null,
+      });
+    }
 
     if (leftClient.isHost && room.clients.size > 0) {
       this.scheduleHostTransfer(room);

@@ -19,6 +19,7 @@ import {
 } from "@syncroom/sync-engine";
 import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
+import { ScreenShareManager } from "../lib/screen-share.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
@@ -46,6 +47,10 @@ interface RoomStoreState {
   lastDriftMs: number;
   rttMs: number;
 
+  screenSharerId: string | null;
+  screenSharerName: string | null;
+  screenStream: MediaStream | null;
+
   connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
   disconnect: () => void;
   send: (msg: ClientMessage) => void;
@@ -60,6 +65,8 @@ interface RoomStoreState {
   clearSubtitle: () => void;
   sendBuffering: (isBuffering: boolean, mediaTime: number) => void;
   sendLocalMediaStatus: (ready: boolean, mismatch: boolean) => void;
+  startScreenShare: () => Promise<void>;
+  stopScreenShare: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
 }
@@ -81,6 +88,7 @@ const DEFAULT_SETTINGS: RoomSettings = {
 let activeWs: WebSocket | null = null;
 let pingTimer: number | null = null;
 let isSoftSyncing = false;
+let screenManager: ScreenShareManager | null = null;
 const clockEstimator = new ClockEstimator(5);
 const versionGate = new VersionGate();
 
@@ -125,9 +133,26 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   lastDriftMs: 0,
   rttMs: 0,
 
+  screenSharerId: null,
+  screenSharerName: null,
+  screenStream: null,
+
   connect: ({ roomId, nickname, pin }) => {
     // Clean up any existing connection first
     get().disconnect();
+
+    screenManager = new ScreenShareManager({
+      sendSignal: (targetId, signal) => {
+        get().send({ type: "RTC_SIGNAL", targetId, signal });
+      },
+      onRemoteStream: (stream) => {
+        set({ screenStream: stream });
+      },
+      onLocalStopped: () => {
+        get().send({ type: "SCREEN_SHARE_STATE", isSharing: false });
+        set({ screenSharerId: null, screenSharerName: null, screenStream: null });
+      },
+    });
 
     clockEstimator.reset();
     versionGate.reset();
@@ -188,6 +213,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
             syncHealth: "synced",
             errorMessage: null,
             errorCode: null,
+            screenSharerId: msg.screenSharerId ?? null,
+            screenSharerName: msg.screenSharerName ?? null,
           });
 
           sendPingBurst(ws);
@@ -216,11 +243,22 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
         case "PARTICIPANTS_UPDATED": {
           const selfId = get().selfId;
+          const prevParticipants = get().participants;
           const selfParticipant = msg.participants.find((p) => p.id === selfId);
           set({
             participants: msg.participants,
             isHost: selfParticipant ? selfParticipant.isHost : get().isHost,
           });
+
+          // If we are actively sharing our screen, send a WebRTC offer to newly joined peers
+          if (screenManager?.getLocalStream() && selfId) {
+            const prevIds = new Set(prevParticipants.map((p) => p.id));
+            for (const p of msg.participants) {
+              if (p.id !== selfId && !prevIds.has(p.id)) {
+                void screenManager.callPeer(p.id).catch(() => undefined);
+              }
+            }
+          }
           break;
         }
 
@@ -246,6 +284,26 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
               reactions: state.reactions.filter((r) => r.id !== item.id),
             }));
           }, 2700);
+          break;
+        }
+
+        case "SCREEN_SHARE_STATE": {
+          const selfId = get().selfId;
+          if (!msg.sharerId) {
+            if (screenManager && get().screenSharerId !== selfId) {
+              screenManager.closeAllPeers();
+            }
+            set({ screenSharerId: null, screenSharerName: null, screenStream: screenManager?.getLocalStream() ?? null });
+          } else {
+            set({ screenSharerId: msg.sharerId, screenSharerName: msg.sharerName });
+          }
+          break;
+        }
+
+        case "RTC_SIGNAL": {
+          if (screenManager) {
+            void screenManager.handleSignal(msg.fromId, msg.signal).catch(() => undefined);
+          }
           break;
         }
 
@@ -289,6 +347,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   disconnect: () => {
     clearTimers();
+    screenManager?.stopLocalShare();
+    screenManager = null;
     if (activeWs) {
       const prev = activeWs;
       activeWs = null;
@@ -312,6 +372,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       version: 0,
       syncHealth: "idle",
       lastDriftMs: 0,
+      screenSharerId: null,
+      screenSharerName: null,
+      screenStream: null,
     });
   },
 
@@ -369,6 +432,31 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   sendLocalMediaStatus: (ready, mismatch) => {
     get().send({ type: "LOCAL_MEDIA_STATUS", ready, mismatch });
+  },
+
+  startScreenShare: async () => {
+    if (!screenManager) {
+      throw new Error("Koneksi ruang belum siap. Tunggu sampai status Tersinkron.");
+    }
+    const stream = await screenManager.startLocalShare();
+    const { selfId, nickname, participants } = get();
+    set({
+      screenSharerId: selfId,
+      screenSharerName: nickname,
+      screenStream: stream,
+    });
+    get().send({ type: "SCREEN_SHARE_STATE", isSharing: true });
+    for (const p of participants) {
+      if (p.id !== selfId) {
+        await screenManager.callPeer(p.id).catch(() => undefined);
+      }
+    }
+  },
+
+  stopScreenShare: () => {
+    screenManager?.stopLocalShare();
+    get().send({ type: "SCREEN_SHARE_STATE", isSharing: false });
+    set({ screenSharerId: null, screenSharerName: null, screenStream: null });
   },
 
   evaluateDrift: (localTimeSec, durationSec) => {

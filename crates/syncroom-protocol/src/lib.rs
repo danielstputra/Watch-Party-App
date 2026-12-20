@@ -122,6 +122,42 @@ pub enum ErrorCode {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum RtcSignalPayload {
+    Offer {
+        sdp: String,
+    },
+    Answer {
+        sdp: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    IceCandidate {
+        candidate: String,
+        sdp_mid: Option<String>,
+        sdp_m_line_index: Option<i32>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum RtcSignalPayloadOut {
+    Offer {
+        sdp: String,
+    },
+    Answer {
+        sdp: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    IceCandidate {
+        candidate: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sdp_mid: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sdp_m_line_index: Option<i32>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ClientMessage {
     #[serde(rename_all = "camelCase")]
@@ -168,6 +204,13 @@ pub enum ClientMessage {
     #[serde(rename_all = "camelCase")]
     SubtitleShare { label: String, vtt_content: String },
     SubtitleClear,
+    #[serde(rename_all = "camelCase")]
+    ScreenShareState { is_sharing: bool },
+    #[serde(rename_all = "camelCase")]
+    RtcSignal {
+        target_id: String,
+        signal: RtcSignalPayload,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

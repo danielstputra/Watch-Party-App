@@ -32,6 +32,7 @@ import {
 } from "../lib/api.js";
 import { ShareModal } from "../components/ShareModal.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
+import { isScreenShareSupported } from "../lib/screen-share.js";
 
 export interface RoomPageProps {
   roomId: string;
@@ -66,6 +67,9 @@ export function RoomPage({
     syncHealth,
     lastDriftMs,
     rttMs,
+    screenSharerId,
+    screenSharerName,
+    screenStream,
     connect,
     disconnect,
     sendControlPlay,
@@ -79,6 +83,8 @@ export function RoomPage({
     clearSubtitle,
     sendBuffering,
     sendLocalMediaStatus,
+    startScreenShare,
+    stopScreenShare,
     evaluateDrift,
     clearError,
   } = useRoomStore();
@@ -95,6 +101,7 @@ export function RoomPage({
   // Player & UI states
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoStageRef = useRef<HTMLDivElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement>(null);
   const adapterRef = useRef<MediaAdapter | null>(null);
   const applyingRemoteRef = useRef(false);
   const localFileRef = useRef<File | null>(null);
@@ -117,7 +124,22 @@ export function RoomPage({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const canControl = isHost || settings.controlMode === "democracy";
+  const isSelfSharing = Boolean(screenSharerId && screenSharerId === selfId);
+  const isScreenActive = Boolean(screenSharerId);
+  const screenShareCapable = isScreenShareSupported();
   const bufferingUsers = participants.filter((p) => p.isBuffering);
+
+  // Bind incoming or local WebRTC screen share stream to the video element
+  useEffect(() => {
+    const videoEl = screenVideoRef.current;
+    if (!videoEl) return;
+    if (screenStream) {
+      videoEl.srcObject = screenStream;
+      void videoEl.play().catch(() => undefined);
+    } else {
+      videoEl.srcObject = null;
+    }
+  }, [screenStream]);
 
   // Check room metadata on mount
   useEffect(() => {
@@ -626,6 +648,26 @@ export function RoomPage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [status, canControl, media, localTime, playback.isPlaying, sendControlPause, sendControlPlay, sendControlSeek]);
 
+  const handleToggleScreenShare = async () => {
+    setMediaError(null);
+    setMediaFeedback(null);
+    if (isSelfSharing) {
+      stopScreenShare();
+      setMediaFeedback("Berbagi layar dihentikan.");
+      return;
+    }
+    try {
+      await startScreenShare();
+      setMediaFeedback("Layar Anda sedang dibagikan ke peserta ruang.");
+    } catch (err) {
+      setMediaError(
+        err instanceof Error
+          ? err.message
+          : "Gagal membagikan layar. Pastikan izin berbagi tab atau layar diizinkan."
+      );
+    }
+  };
+
   const handleReactionClick = (emoji: ReactionEmoji) => {
     sendReaction(emoji);
   };
@@ -890,7 +932,30 @@ export function RoomPage({
             ref={videoStageRef}
             className="sticky top-0 lg:relative z-20 w-full aspect-video bg-black overflow-hidden border-b border-[var(--border-subtle)]"
           >
-            <div ref={playerContainerRef} className="w-full h-full" />
+            <div ref={playerContainerRef} className={`w-full h-full ${isScreenActive ? "hidden" : ""}`} />
+
+            {/* Live P2P WebRTC Screen Share Layer */}
+            {isScreenActive && (
+              <div className="absolute inset-0 bg-black z-10 flex items-center justify-center">
+                {screenStream ? (
+                  <video
+                    ref={screenVideoRef}
+                    autoPlay
+                    playsInline
+                    muted={isSelfSharing || isMuted}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <p className="text-sm text-[#A1A1AA] px-6 text-center">
+                    Menghubungkan ke layar bersama {screenSharerName ?? "host"}...
+                  </p>
+                )}
+                <div className="sr-safe-top absolute top-3 left-3 px-2.5 py-1 rounded-[6px] bg-[var(--overlay-bg)] text-xs text-[#F3F4F6] border border-[var(--border-subtle)]">
+                  Layar bersama: {screenSharerName ?? "Host"}
+                  {isSelfSharing ? " (Anda)" : ""}
+                </div>
+              </div>
+            )}
 
             {/* Floating Exit Fullscreen button inside the fullscreen container */}
             {isFullscreen && (
@@ -920,7 +985,7 @@ export function RoomPage({
             )}
 
             {/* Honest Empty State when no media is loaded yet */}
-            {!media && (
+            {!media && !isScreenActive && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0C0F] text-[#F4F4F5]">
                 <h1 className="text-lg sm:text-xl font-semibold">Belum ada video dipilih</h1>
                 <p className="text-sm text-[#A1A1AA] mt-2 max-w-md">
@@ -1313,6 +1378,31 @@ export function RoomPage({
                     Muat Video
                   </Button>
                 </form>
+
+                <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                  <h2 className="text-sm font-semibold">Bagikan Layar (WebRTC P2P)</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Buka website atau tab video apa pun di browser laptop, lalu bagikan layar dan
+                    audionya secara langsung ke seluruh peserta ruang.
+                  </p>
+                  {screenShareCapable ? (
+                    <Button
+                      type="button"
+                      variant={isSelfSharing ? "danger" : "secondary"}
+                      size="sm"
+                      className="w-full"
+                      disabled={!canControl && !isSelfSharing}
+                      onClick={() => void handleToggleScreenShare()}
+                    >
+                      {isSelfSharing ? "Hentikan Berbagi Layar" : "Bagikan Layar / Tab"}
+                    </Button>
+                  ) : (
+                    <p className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                      Berbagi layar dimulai dari browser desktop (Chrome, Edge, atau Firefox). Di HP
+                      Android, Anda tetap dapat menonton layar yang dibagikan host.
+                    </p>
+                  )}
+                </div>
 
                 <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
                   <h2 className="text-sm font-semibold">File Video Lokal</h2>

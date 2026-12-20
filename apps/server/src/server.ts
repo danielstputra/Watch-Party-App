@@ -263,6 +263,8 @@ export async function createServer(config: ServerConfig = {}) {
           participants: roomManager.getParticipants(activeRoom),
           state: roomManager.getSnapshot(activeRoom),
           recentMessages: activeRoom.recentMessages,
+          screenSharerId: activeRoom.screenSharerId,
+          screenSharerName: activeRoom.screenSharerName,
         });
 
         const latestMsg = activeRoom.recentMessages[activeRoom.recentMessages.length - 1];
@@ -294,8 +296,8 @@ export async function createServer(config: ServerConfig = {}) {
         return;
       }
 
-      // Apply per-client rate limiting (max 5 actions/sec)
-      if (!roomManager.checkRateLimit(activeClient, 5)) {
+      // Apply per-client rate limiting (max 5 actions/sec) for non-ICE control messages
+      if (msg.type !== "RTC_SIGNAL" && !roomManager.checkRateLimit(activeClient, 5)) {
         sendJson(ws, {
           type: "ERROR",
           code: "RATE_LIMITED",
@@ -521,6 +523,47 @@ export async function createServer(config: ServerConfig = {}) {
           activeRoom.subtitle = null;
           roomManager.bumpVersion(activeRoom);
           roomManager.broadcastSyncState(activeRoom, activeClient);
+          break;
+        }
+
+        case "SCREEN_SHARE_STATE": {
+          if (msg.isSharing) {
+            if (!roomManager.canControlPlayback(activeRoom, activeClient)) {
+              sendJson(ws, {
+                type: "ERROR",
+                code: "NOT_AUTHORIZED",
+                message: "Hanya host yang dapat membagikan layar di mode ini.",
+              });
+              return;
+            }
+            activeRoom.screenSharerId = activeClient.id;
+            activeRoom.screenSharerName = activeClient.nickname;
+            roomManager.broadcast(activeRoom, {
+              type: "SCREEN_SHARE_STATE",
+              sharerId: activeClient.id,
+              sharerName: activeClient.nickname,
+            });
+          } else if (activeRoom.screenSharerId === activeClient.id || activeClient.isHost) {
+            activeRoom.screenSharerId = null;
+            activeRoom.screenSharerName = null;
+            roomManager.broadcast(activeRoom, {
+              type: "SCREEN_SHARE_STATE",
+              sharerId: null,
+              sharerName: null,
+            });
+          }
+          break;
+        }
+
+        case "RTC_SIGNAL": {
+          const target = activeRoom.clients.get(msg.targetId);
+          if (!target || target.id === activeClient.id) return;
+          target.send({
+            type: "RTC_SIGNAL",
+            fromId: activeClient.id,
+            fromName: activeClient.nickname,
+            signal: msg.signal,
+          });
           break;
         }
       }

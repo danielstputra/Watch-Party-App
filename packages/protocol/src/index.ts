@@ -84,6 +84,24 @@ export const SyncStateSnapshotSchema = z.object({
 });
 export type SyncStateSnapshot = z.infer<typeof SyncStateSnapshotSchema>;
 
+export const RtcSignalPayloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("offer"),
+    sdp: z.string().min(1).max(65536),
+  }),
+  z.object({
+    kind: z.literal("answer"),
+    sdp: z.string().min(1).max(65536),
+  }),
+  z.object({
+    kind: z.literal("ice-candidate"),
+    candidate: z.string().max(4096),
+    sdpMid: z.string().nullable().optional(),
+    sdpMLineIndex: z.number().int().nullable().optional(),
+  }),
+]);
+export type RtcSignalPayload = z.infer<typeof RtcSignalPayloadSchema>;
+
 // ============================================================================
 // Client -> Server Messages
 // ============================================================================
@@ -156,6 +174,15 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("SUBTITLE_CLEAR"),
   }),
+  z.object({
+    type: z.literal("SCREEN_SHARE_STATE"),
+    isSharing: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("RTC_SIGNAL"),
+    targetId: z.string().min(1).max(64),
+    signal: RtcSignalPayloadSchema,
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -187,6 +214,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     participants: z.array(ParticipantSchema),
     state: SyncStateSnapshotSchema,
     recentMessages: z.array(ChatMessagePayloadSchema),
+    screenSharerId: z.string().nullable().optional(),
+    screenSharerName: z.string().nullable().optional(),
   }),
   z.object({
     type: z.literal("PONG"),
@@ -219,6 +248,17 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     senderName: z.string(),
     emoji: ReactionEmojiSchema,
     timestamp: z.number().int().nonnegative(),
+  }),
+  z.object({
+    type: z.literal("SCREEN_SHARE_STATE"),
+    sharerId: z.string().nullable(),
+    sharerName: z.string().nullable(),
+  }),
+  z.object({
+    type: z.literal("RTC_SIGNAL"),
+    fromId: z.string(),
+    fromName: z.string(),
+    signal: RtcSignalPayloadSchema,
   }),
   z.object({
     type: z.literal("ERROR"),
