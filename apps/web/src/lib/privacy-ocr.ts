@@ -66,11 +66,21 @@ function extractTesseractWords(data: TesseractDataLike): TesseractWordLike[] {
  * sensitive data (phone numbers, emails, NIK, card numbers, passwords/OTPs),
  * and exposes the redacted canvas stream for peer transmission.
  */
+export type OcrPipelineState = "idle" | "loading" | "active" | "error";
+
+export interface OcrStatus {
+  state: OcrPipelineState;
+  wordCount: number;
+  redactedCount: number;
+  errorMessage: string | null;
+}
+
 export class PrivacyBlurPipeline {
   private readonly rawStream: MediaStream;
   private readonly videoEl: HTMLVideoElement;
   private readonly outputCanvas: HTMLCanvasElement;
   private readonly scanCanvas: HTMLCanvasElement;
+  private readonly onStatusChange?: (status: OcrStatus) => void;
   private outputStream: MediaStream | null = null;
   private worker: TesseractWorkerLike | null = null;
   private boxes: RedactionBox[] = [];
@@ -79,8 +89,9 @@ export class PrivacyBlurPipeline {
   private scanning = false;
   private stopped = false;
 
-  constructor(rawStream: MediaStream) {
+  constructor(rawStream: MediaStream, onStatusChange?: (status: OcrStatus) => void) {
     this.rawStream = rawStream;
+    this.onStatusChange = onStatusChange;
     this.videoEl = document.createElement("video");
     this.videoEl.muted = true;
     this.videoEl.playsInline = true;
@@ -90,16 +101,26 @@ export class PrivacyBlurPipeline {
     this.scanCanvas = document.createElement("canvas");
   }
 
+  private emitStatus(status: OcrStatus): void {
+    this.onStatusChange?.(status);
+  }
+
+  private syncCanvasDimensions(): void {
+    const width = Math.max(320, this.videoEl.videoWidth || 1280);
+    const height = Math.max(180, this.videoEl.videoHeight || 720);
+    if (this.outputCanvas.width !== width || this.outputCanvas.height !== height) {
+      this.outputCanvas.width = width;
+      this.outputCanvas.height = height;
+      this.scanCanvas.width = Math.max(320, Math.round(width * OCR_SCALE));
+      this.scanCanvas.height = Math.max(180, Math.round(height * OCR_SCALE));
+    }
+  }
+
   async start(): Promise<MediaStream> {
     this.stopped = false;
     await this.videoEl.play();
-
-    const width = Math.max(320, this.videoEl.videoWidth || 1280);
-    const height = Math.max(180, this.videoEl.videoHeight || 720);
-    this.outputCanvas.width = width;
-    this.outputCanvas.height = height;
-    this.scanCanvas.width = Math.max(320, Math.round(width * OCR_SCALE));
-    this.scanCanvas.height = Math.max(180, Math.round(height * OCR_SCALE));
+    this.syncCanvasDimensions();
+    this.videoEl.addEventListener("loadedmetadata", () => this.syncCanvasDimensions());
 
     this.renderLoop();
     void this.initOcrWorker();
@@ -114,6 +135,12 @@ export class PrivacyBlurPipeline {
   }
 
   private async initOcrWorker(): Promise<void> {
+    this.emitStatus({
+      state: "loading",
+      wordCount: 0,
+      redactedCount: 0,
+      errorMessage: null,
+    });
     try {
       const tesseract = await import("tesseract.js");
       if (this.stopped) return;
@@ -123,12 +150,24 @@ export class PrivacyBlurPipeline {
         return;
       }
       this.worker = created;
+      this.emitStatus({
+        state: "active",
+        wordCount: 0,
+        redactedCount: 0,
+        errorMessage: null,
+      });
       this.scanTimer = window.setInterval(() => {
         void this.scanFrame();
       }, SCAN_INTERVAL_MS);
       void this.scanFrame();
-    } catch {
-      // OCR failure degrades gracefully; screen share continues without blocking control plane
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal memuat engine OCR.";
+      this.emitStatus({
+        state: "error",
+        wordCount: 0,
+        redactedCount: 0,
+        errorMessage: msg,
+      });
     }
   }
 
@@ -138,6 +177,7 @@ export class PrivacyBlurPipeline {
 
     this.scanning = true;
     try {
+      this.syncCanvasDimensions();
       const sctx = this.scanCanvas.getContext("2d");
       if (!sctx) return;
       sctx.drawImage(this.videoEl, 0, 0, this.scanCanvas.width, this.scanCanvas.height);
@@ -162,8 +202,20 @@ export class PrivacyBlurPipeline {
       }));
 
       this.boxes = findSensitiveBoxes(mappedWords, 10);
-    } catch {
-      // Keep previous redaction boxes on transient OCR error
+      this.emitStatus({
+        state: "active",
+        wordCount: mappedWords.length,
+        redactedCount: this.boxes.length,
+        errorMessage: null,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal memindai frame.";
+      this.emitStatus({
+        state: "error",
+        wordCount: 0,
+        redactedCount: this.boxes.length,
+        errorMessage: msg,
+      });
     } finally {
       this.scanning = false;
     }
@@ -222,5 +274,11 @@ export class PrivacyBlurPipeline {
     }
     this.videoEl.srcObject = null;
     this.boxes = [];
+    this.emitStatus({
+      state: "idle",
+      wordCount: 0,
+      redactedCount: 0,
+      errorMessage: null,
+    });
   }
 }

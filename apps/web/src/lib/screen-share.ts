@@ -1,5 +1,5 @@
 import type { RtcSignalPayload } from "@syncroom/protocol";
-import { PrivacyBlurPipeline } from "./privacy-ocr.js";
+import { PrivacyBlurPipeline, type OcrStatus } from "./privacy-ocr.js";
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -12,6 +12,7 @@ export interface ScreenShareCallbacks {
   sendSignal: (targetId: string, signal: RtcSignalPayload) => void;
   onRemoteStream: (stream: MediaStream | null) => void;
   onLocalStopped: () => void;
+  onOcrStatus?: (status: OcrStatus) => void;
 }
 
 export function isScreenShareSupported(): boolean {
@@ -73,7 +74,7 @@ export class ScreenShareManager {
 
     let streamToShare = rawStream;
     if (enablePrivacyBlur) {
-      const pipeline = new PrivacyBlurPipeline(rawStream);
+      const pipeline = new PrivacyBlurPipeline(rawStream, this.callbacks.onOcrStatus);
       this.privacyPipeline = pipeline;
       streamToShare = await pipeline.start();
     }

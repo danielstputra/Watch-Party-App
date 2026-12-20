@@ -20,6 +20,7 @@ import {
 import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
 import { ScreenShareManager } from "../lib/screen-share.js";
+import type { OcrStatus } from "../lib/privacy-ocr.js";
 import { VoiceChatManager } from "../lib/voice-chat.js";
 import { FaceCamManager } from "../lib/face-cam.js";
 
@@ -63,6 +64,7 @@ interface RoomStoreState {
   screenSharerName: string | null;
   screenStream: MediaStream | null;
   privacyBlurEnabled: boolean;
+  ocrStatus: OcrStatus;
 
   inVoice: boolean;
   isMicMuted: boolean;
@@ -198,6 +200,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   screenSharerName: null,
   screenStream: null,
   privacyBlurEnabled: false,
+  ocrStatus: { state: "idle", wordCount: 0, redactedCount: 0, errorMessage: null },
 
   inVoice: false,
   isMicMuted: false,
@@ -241,7 +244,15 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       },
       onLocalStopped: () => {
         get().send({ type: "SCREEN_SHARE_STATE", isSharing: false });
-        set({ screenSharerId: null, screenSharerName: null, screenStream: null });
+        set({
+          screenSharerId: null,
+          screenSharerName: null,
+          screenStream: null,
+          ocrStatus: { state: "idle", wordCount: 0, redactedCount: 0, errorMessage: null },
+        });
+      },
+      onOcrStatus: (ocrStatus) => {
+        set({ ocrStatus });
       },
     });
 

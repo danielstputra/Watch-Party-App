@@ -173,6 +173,7 @@ export function RoomPage({
     screenSharerName,
     screenStream,
     privacyBlurEnabled,
+    ocrStatus,
     inVoice,
     isMicMuted,
     isAnyoneSpeaking,
@@ -1954,6 +1955,24 @@ export function RoomPage({
                         label="Sensor Privasi Otomatis (OCR)"
                         description="Memindai lokal di perangkat host untuk mem-blur nomor HP, email, NIK, kartu, OTP, dan password (±1 detik)."
                       />
+                      {isSelfSharing && privacyBlurEnabled && ocrStatus.state !== "idle" && (
+                        <p
+                          role="status"
+                          className={`rounded-[6px] border px-2.5 py-1.5 text-[11px] ${
+                            ocrStatus.state === "error"
+                              ? "border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)]"
+                              : ocrStatus.redactedCount > 0
+                                ? "border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {ocrStatus.state === "loading" && "OCR: Memuat engine pemindai..."}
+                          {ocrStatus.state === "active" &&
+                            `OCR aktif · ${ocrStatus.wordCount} kata terbaca · ${ocrStatus.redactedCount} area diblur`}
+                          {ocrStatus.state === "error" &&
+                            `OCR gagal: ${ocrStatus.errorMessage ?? "kesalahan tidak diketahui"}`}
+                        </p>
+                      )}
                       <Button
                         type="button"
                         variant={isSelfSharing ? "danger" : "secondary"}
