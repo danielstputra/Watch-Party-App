@@ -868,9 +868,9 @@ export function RoomPage({
   const recentOverlayMessages = messages.filter((m) => !m.isSystem).slice(-5);
 
   return (
-    <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="min-h-dvh lg:h-dvh lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-4 min-h-16 py-2.5 flex items-center justify-between gap-3">
+        <div className="w-full px-3 sm:px-5 min-h-16 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -937,12 +937,12 @@ export function RoomPage({
       </header>
 
       <main
-        className={`flex-1 w-full max-w-[1600px] mx-auto grid grid-cols-1 grid-rows-[auto_1fr] lg:grid-rows-1 ${
-          theaterMode ? "" : "lg:grid-cols-[1fr_320px]"
-        } min-h-0`}
+        className={`flex-1 w-full grid grid-cols-1 grid-rows-[auto_1fr] lg:grid-rows-1 ${
+          theaterMode ? "" : "lg:grid-cols-[1fr_340px]"
+        } min-h-0 lg:overflow-hidden`}
       >
         {/* Left: Video Stage & Transport Controls */}
-        <section className="flex flex-col min-w-0 bg-[var(--canvas)]">
+        <section className="flex flex-col min-w-0 min-h-0 bg-[var(--canvas)]">
           {/* Notification banners for real states */}
           {errorMessage && (
             <div
@@ -990,7 +990,7 @@ export function RoomPage({
 
           <div
             ref={videoStageRef}
-            className="sticky top-0 lg:relative z-20 w-full aspect-video bg-black overflow-hidden border-b border-[var(--border-subtle)]"
+            className="sticky top-0 lg:relative z-20 w-full aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0 bg-black overflow-hidden border-b border-[var(--border-subtle)]"
           >
             <div ref={playerContainerRef} className={`w-full h-full ${isScreenActive ? "hidden" : ""}`} />
 
@@ -1248,7 +1248,7 @@ export function RoomPage({
 
         {/* Right / Bottom Sidebar with Connected Tabs (R-58) */}
         {!theaterMode && (
-          <aside className="flex flex-col border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-[380px] lg:min-h-0">
+          <aside className="flex flex-col border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden">
             <ConnectedTabs
               ariaLabel="Panel ruang menonton"
               activeId={activeTab}
