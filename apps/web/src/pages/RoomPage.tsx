@@ -245,6 +245,23 @@ export function RoomPage({
   const [localTime, setLocalTime] = useState(0);
   const [localDuration, setLocalDuration] = useState(0);
   const [showFloatingChat, setShowFloatingChat] = useState(true);
+  const [overlayNow, setOverlayNow] = useState(() => Date.now());
+  const OVERLAY_MSG_HOLD_MS = 5000;
+  const OVERLAY_MSG_FADE_MS = 2000;
+  const OVERLAY_MSG_TOTAL_MS = OVERLAY_MSG_HOLD_MS + OVERLAY_MSG_FADE_MS;
+
+  useEffect(() => {
+    if (!showFloatingChat) return;
+    const hasRecent = messages.some(
+      (m) => !m.isSystem && Date.now() - m.timestamp < OVERLAY_MSG_TOTAL_MS
+    );
+    if (!hasRecent) return;
+    setOverlayNow(Date.now());
+    const timer = window.setInterval(() => {
+      setOverlayNow(Date.now());
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [messages, showFloatingChat, OVERLAY_MSG_TOTAL_MS]);
   const [theaterMode, setTheaterMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
@@ -1182,7 +1199,9 @@ export function RoomPage({
         ? "bg-[var(--status-synced)]"
         : "bg-[var(--status-buffering)]";
 
-  const recentOverlayMessages = messages.filter((m) => !m.isSystem).slice(-5);
+  const recentOverlayMessages = messages
+    .filter((m) => !m.isSystem && overlayNow - m.timestamp < OVERLAY_MSG_TOTAL_MS)
+    .slice(-5);
 
   return (
     <div className="h-dvh overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -1442,17 +1461,32 @@ export function RoomPage({
               </div>
             )}
 
-            {showFloatingChat && (isFullscreen || recentOverlayMessages.length > 0) && media && (
-              <div className="pointer-events-none absolute left-3 bottom-14 sm:bottom-16 z-20 max-w-xs sm:max-w-sm space-y-1.5">
-                {recentOverlayMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className="px-3 py-1.5 rounded-[6px] bg-[var(--overlay-bg)] text-xs sm:text-sm text-[#F3F4F6] leading-snug"
-                  >
-                    <span className="font-semibold text-[#E5A93B] mr-1.5">{msg.senderName}:</span>
-                    <span>{msg.text}</span>
-                  </div>
-                ))}
+            {showFloatingChat && recentOverlayMessages.length > 0 && (media || isScreenActive) && (
+              <div className="pointer-events-none absolute left-3 bottom-14 sm:bottom-16 z-20 max-w-xs sm:max-w-sm flex flex-col gap-1.5">
+                {recentOverlayMessages.map((msg, idx) => {
+                  const ageMs = Math.max(0, overlayNow - msg.timestamp);
+                  const isFading = ageMs >= OVERLAY_MSG_HOLD_MS;
+                  const fadeProgress = isFading
+                    ? Math.min(1, (ageMs - OVERLAY_MSG_HOLD_MS) / OVERLAY_MSG_FADE_MS)
+                    : 0;
+                  // Top (oldest) messages also carry a slightly softer opacity than the newest bottom message
+                  const distFromBottom = recentOverlayMessages.length - 1 - idx;
+                  const stackOpacity = Math.max(0.45, 1 - distFromBottom * 0.14);
+                  const opacity = Number(((1 - fadeProgress) * stackOpacity).toFixed(2));
+                  return (
+                    <div
+                      key={msg.id}
+                      style={{
+                        opacity,
+                        transform: isFading ? "translateY(-6px)" : "translateY(0)",
+                      }}
+                      className="w-fit max-w-full px-3 py-1.5 rounded-[6px] bg-[var(--overlay-bg)] text-xs sm:text-sm text-[#F3F4F6] leading-snug transition-all duration-700 ease-out"
+                    >
+                      <span className="font-semibold text-[#E5A93B] mr-1.5">{msg.senderName}:</span>
+                      <span className="break-words [overflow-wrap:anywhere]">{msg.text}</span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
