@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "app.syncroom.mobile",
-  appName: "SyncRoom",
+  appName: "LDR Room",
   webDir: "../web/dist",
   backgroundColor: "#0F1115",
   server: {

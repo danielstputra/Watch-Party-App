@@ -1,17 +1,28 @@
 {
-  "name": "SyncRoom: Watch Party Tanpa Akun",
-  "short_name": "SyncRoom",
-  "description": "Tonton bersama video YouTube dan file lokal secara sinkron tanpa registrasi akun.",
+  "name": "LDR Room: Nonton Bareng Tanpa Akun",
+  "short_name": "LDR Room",
+  "description": "Ruang nonton bareng lintas jarak untuk video YouTube, Vimeo, stream langsung, dan file lokal tanpa akun.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0E0F12",
-  "theme_color": "#F59E0B",
+  "background_color": "#0F1115",
+  "theme_color": "#E5A93B",
   "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
     {
       "src": "/favicon.svg",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/svg+xml"
     }
   ]
 }

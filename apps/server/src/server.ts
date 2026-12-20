@@ -43,10 +43,10 @@ export async function createServer(config: ServerConfig = {}) {
   });
 
   const DEFAULT_CHANGELOG = [
-    "Rilis perdana SyncRoom MVP v1.0.0 (Watch Party Tanpa Akun).",
-    "Sinkronisasi YouTube dan file lokal tanpa unggah ke server.",
-    "Floating overlay chat, reaksi emoji, QR Code, dan proteksi PIN.",
-    "Dukungan tema gelap/terang Cinema Utility dan aplikasi Android Capacitor.",
+    "Rilis perdana LDR Room v1.0.0 (Nonton Bareng Tanpa Akun).",
+    "Sinkronisasi YouTube, Vimeo, HLS, dan file lokal tanpa unggah ke server.",
+    "P2P Screen Share (WebRTC), Voice Chat + Auto-Ducking, dan Face Cam Overlay.",
+    "Sensor Privasi Otomatis (OCR), Scan QR, dan aplikasi Android Capacitor.",
   ].join("\n- ");
 
   const RELEASE_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -68,7 +68,7 @@ export async function createServer(config: ServerConfig = {}) {
 
     const fallback: ReleaseInfoResponse = {
       latestVersion: APP_VERSION,
-      releaseName: `SyncRoom v${APP_VERSION}`,
+      releaseName: `LDR Room v${APP_VERSION}`,
       changelog: `- ${DEFAULT_CHANGELOG}`,
       publishedAt: null,
       releaseUrl: `https://github.com/${githubRepo}/releases`,

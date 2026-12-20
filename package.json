@@ -1,8 +1,8 @@
 {
-  "name": "syncroom",
+  "name": "ldr-room",
   "private": true,
   "version": "1.0.0",
-  "description": "SyncRoom: Watch Party Tanpa Akun (Open-Source)",
+  "description": "LDR Room: Ruang Nonton Bareng Tanpa Akun (Open-Source)",
   "packageManager": "pnpm@11.21.0",
   "engines": {
     "node": ">=20.0.0"

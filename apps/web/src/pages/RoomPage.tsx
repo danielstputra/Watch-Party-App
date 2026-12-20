@@ -32,6 +32,7 @@ import {
 } from "../lib/api.js";
 import { ShareModal } from "../components/ShareModal.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
+import { BrandLogo } from "../components/BrandLogo.js";
 import { isScreenShareSupported } from "../lib/screen-share.js";
 
 export interface RoomPageProps {
@@ -829,15 +830,8 @@ export function RoomPage({
               }}
               className="sr-focus flex items-center gap-2 rounded-lg py-1 font-semibold"
             >
-              <span
-                aria-hidden="true"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </span>
-              SyncRoom
+              <BrandLogo size={28} />
+              LDR Room
             </a>
             <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           </div>
@@ -936,15 +930,8 @@ export function RoomPage({
               aria-label="Kembali ke beranda"
               className="sr-focus min-h-11 px-2.5 rounded-lg flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
             >
-              <span
-                aria-hidden="true"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)]"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </span>
-              <span className="font-semibold hidden sm:inline">SyncRoom</span>
+              <BrandLogo size={28} />
+              <span className="font-semibold hidden sm:inline">LDR Room</span>
             </button>
 
             <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-card)] text-xs">

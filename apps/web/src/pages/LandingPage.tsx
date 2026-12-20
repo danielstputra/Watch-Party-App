@@ -4,6 +4,7 @@ import type { ControlMode } from "@syncroom/protocol";
 import { createRoomApi, loadNickname, saveHostToken, saveNickname, type ThemeMode } from "../lib/api.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { QrScannerModal } from "../components/QrScannerModal.js";
+import { BrandLogo } from "../components/BrandLogo.js";
 
 export interface LandingPageProps {
   theme: ThemeMode;
@@ -110,15 +111,8 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
             }}
             className="sr-focus flex items-center gap-2 rounded-[6px] py-1 text-sm font-semibold"
           >
-            <span
-              aria-hidden="true"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] bg-[var(--accent-primary)] text-[var(--accent-fg)]"
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </span>
-            SyncRoom
+            <BrandLogo size={28} />
+            LDR Room
           </a>
 
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
@@ -329,7 +323,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
 
       <footer className="sr-safe-bottom w-full border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-1 text-xs text-[var(--text-secondary)]">
-          <span>SyncRoom v1.0</span>
+          <span>LDR Room v1.0</span>
           <span>Ruang sementara. Data terhapus otomatis saat semua peserta keluar.</span>
         </div>
       </footer>

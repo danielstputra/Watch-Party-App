@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SyncRoom",
+  "productName": "LDR Room",
   "version": "1.0.0",
   "identifier": "app.syncroom.desktop",
   "build": {
@@ -10,7 +10,7 @@
   "app": {
     "windows": [
       {
-        "title": "SyncRoom: Watch Party Tanpa Akun",
+        "title": "LDR Room: Nonton Bareng Tanpa Akun",
         "width": 1280,
         "height": 800,
         "minWidth": 360,

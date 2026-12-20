@@ -38,7 +38,7 @@ public class SyncRoomForegroundService extends Service {
                 : "Sesi menonton sedang berjalan";
 
         Notification notification = builder
-                .setContentTitle("SyncRoom aktif")
+                .setContentTitle("LDR Room aktif")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setOngoing(true)
