@@ -1152,16 +1152,22 @@ export function RoomPage({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Button variant="secondary" size="sm" onClick={handleCopyLink}>
-              {copiedLink ? "Disalin" : "Salin Tautan"}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <Button variant="secondary" size="sm" onClick={handleCopyLink} aria-label="Salin tautan ruang">
+              <span className="sm:hidden">{copiedLink ? "OK" : "Salin"}</span>
+              <span className="hidden sm:inline">{copiedLink ? "Disalin" : "Salin Tautan"}</span>
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
-              QR Code
+            <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)} aria-label="Tampilkan QR Code">
+              <span className="sm:hidden">QR</span>
+              <span className="hidden sm:inline">QR Code</span>
             </Button>
-            {isHost && (
+            {isHost ? (
               <Button variant="danger" size="sm" onClick={() => setEndConfirmOpen(true)}>
                 Akhiri
+              </Button>
+            ) : (
+              <Button variant="danger" size="sm" onClick={onLeave} aria-label="Keluar dari ruang">
+                Keluar
               </Button>
             )}
             <button
