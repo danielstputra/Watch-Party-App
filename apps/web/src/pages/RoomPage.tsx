@@ -1395,7 +1395,7 @@ export function RoomPage({
     .slice(-5);
 
   return (
-    <div className="h-dvh overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="fixed inset-0 h-dvh w-full overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <div className="w-full px-3 sm:px-5 min-h-16 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -2772,7 +2772,7 @@ export function RoomPage({
                     Video diputar langsung dari perangkat Anda dan tidak diunggah ke server.
                     Disarankan MP4 atau WebM.
                   </p>
-                  <label className="sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
+                  <label className="relative overflow-hidden sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
                     Pilih File Video Lokal
                     <input
                       type="file"
@@ -2790,7 +2790,7 @@ export function RoomPage({
                       Pilih file .srt atau .vtt (maksimal 512 KB). File .srt dikonversi otomatis
                       menjadi WebVTT lalu disiarkan ke peserta.
                     </p>
-                    <label className="sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
+                    <label className="relative overflow-hidden sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
                       Bagikan Subtitle (.srt / .vtt)
                       <input
                         type="file"
