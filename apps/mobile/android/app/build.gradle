@@ -4,8 +4,8 @@ android {
     namespace "app.syncroom.mobile"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 10006999
-        def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.6"
+        def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 10007999
+        def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.7"
         applicationId "app.syncroom.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
@@ -28,9 +28,9 @@ android {
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-                v1SigningEnabled true
-                v2SigningEnabled true
-                v3SigningEnabled true
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
             }
         }
     }
