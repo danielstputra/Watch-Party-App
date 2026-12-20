@@ -283,6 +283,8 @@ export function RoomPage({
   const [copiedLink, setCopiedLink] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
+  const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
+  const fullscreenChatEndRef = useRef<HTMLDivElement>(null);
 
   const canControl = isHost || settings.controlMode === "democracy";
   const isSelfSharing = Boolean(screenSharerId && screenSharerId === selfId);
@@ -891,8 +893,14 @@ export function RoomPage({
   };
 
   useEffect(() => {
-    setChatTabOpen(activeTab === "chat" && !theaterMode);
-  }, [activeTab, theaterMode, setChatTabOpen]);
+    setChatTabOpen((activeTab === "chat" && !theaterMode) || (isFullscreen && fullscreenChatOpen));
+  }, [activeTab, theaterMode, isFullscreen, fullscreenChatOpen, setChatTabOpen]);
+
+  useEffect(() => {
+    if (!isFullscreen && fullscreenChatOpen) {
+      setFullscreenChatOpen(false);
+    }
+  }, [isFullscreen, fullscreenChatOpen]);
 
   useEffect(() => {
     return () => {
@@ -908,6 +916,11 @@ export function RoomPage({
     if (activeTab !== "chat" || theaterMode) return;
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, activeTab, theaterMode, typingNames.length]);
+
+  useEffect(() => {
+    if (!isFullscreen || !fullscreenChatOpen) return;
+    fullscreenChatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, isFullscreen, fullscreenChatOpen, typingNames.length]);
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/room/${roomId}`;
@@ -1407,28 +1420,147 @@ export function RoomPage({
                 )}
 
                 {isFullscreen && (
+                  <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenChatOpen((v) => !v)}
+                      aria-label={fullscreenChatOpen ? "Tutup obrolan" : "Buka obrolan"}
+                      aria-pressed={fullscreenChatOpen}
+                      className={`sr-focus min-h-11 px-3 rounded-[8px] border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                        fullscreenChatOpen
+                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                          : "border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6]"
+                      }`}
+                    >
+                      <span>Chat</span>
+                      {!fullscreenChatOpen && unreadChatCount > 0 && (
+                        <span className="min-w-5 h-5 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold inline-flex items-center justify-center">
+                          {unreadChatCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleFullscreen()}
+                      aria-label="Keluar layar penuh"
+                      className="sr-focus min-h-11 px-3.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer shadow-sm"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                      </svg>
+                      <span>Keluar</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Fullscreen / Landscape Overlay Chat Drawer */}
+            {isFullscreen && fullscreenChatOpen && (
+              <div
+                role="dialog"
+                aria-label="Obrolan layar penuh"
+                style={{
+                  paddingTop: "calc(max(env(safe-area-inset-top, 0px), 28px) + 8px)",
+                }}
+                className="absolute top-0 right-0 bottom-0 z-40 w-[min(320px,82vw)] flex flex-col bg-[#0F1115]/90 backdrop-blur-md border-l border-[var(--border-strong)] text-[#F3F4F6]"
+              >
+                <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                  <span className="text-sm font-semibold">Obrolan</span>
                   <button
                     type="button"
-                    onClick={() => void handleToggleFullscreen()}
-                    aria-label="Keluar layar penuh"
-                    className="pointer-events-auto sr-focus shrink-0 min-h-11 px-3.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer shadow-sm"
+                    onClick={() => setFullscreenChatOpen(false)}
+                    aria-label="Tutup panel obrolan"
+                    className="sr-focus min-h-9 px-2.5 rounded-[6px] border border-white/15 bg-white/5 text-xs text-[#F3F4F6] hover:bg-white/10 cursor-pointer"
                   >
-                    <svg
-                      aria-hidden="true"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-                    </svg>
-                    <span>Keluar</span>
+                    Tutup
                   </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 flex flex-col gap-1.5">
+                  {messages.length === 0 ? (
+                    <p className="text-xs text-[#A1A1AA] text-center py-6">
+                      Belum ada pesan.
+                    </p>
+                  ) : (
+                    messages.map((msg) => {
+                      if (msg.isSystem) {
+                        return (
+                          <div key={msg.id} className="text-[11px] text-[#A1A1AA] text-center py-0.5">
+                            {msg.text}
+                          </div>
+                        );
+                      }
+                      const isSelf = msg.senderId === selfId;
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`max-w-[88%] w-fit rounded-lg border px-2.5 py-1.5 text-xs ${
+                            isSelf
+                              ? "ml-auto bg-[#E5A93B]/20 border-[#E5A93B]/40"
+                              : "mr-auto bg-white/10 border-white/10"
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px] text-[#E5A93B]">
+                            {msg.senderName}
+                            {isSelf ? " (Anda)" : ""}
+                          </div>
+                          <p className="mt-0.5 text-[#F3F4F6] break-words [overflow-wrap:anywhere] leading-snug">
+                            {msg.text}
+                          </p>
+                        </div>
+                      );
+                    })
+                  )}
+                  <div ref={fullscreenChatEndRef} aria-hidden="true" />
+                </div>
+
+                {typingNames.length > 0 && (
+                  <div className="px-3 py-1 flex items-center gap-1.5 text-[11px] text-[#D1D5DB] border-t border-white/10 shrink-0">
+                    <span className="inline-flex items-center gap-1" aria-hidden="true">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93B] animate-bounce [animation-delay:-0.3s]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93B] animate-bounce [animation-delay:-0.15s]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#E5A93B] animate-bounce" />
+                    </span>
+                    <span className="truncate">
+                      {typingNames.length === 1
+                        ? `${typingNames[0]} sedang mengetik...`
+                        : `${typingNames.slice(0, 2).join(", ")} sedang mengetik...`}
+                    </span>
+                  </div>
                 )}
+
+                <form
+                  onSubmit={handleChatSubmit}
+                  className="sr-safe-bottom px-2.5 py-2 border-t border-white/10 flex items-center gap-1.5 shrink-0"
+                >
+                  <label htmlFor="fullscreen-chat-input" className="sr-only">
+                    Tulis pesan obrolan layar penuh
+                  </label>
+                  <input
+                    id="fullscreen-chat-input"
+                    type="text"
+                    maxLength={500}
+                    value={chatInput}
+                    onChange={(e) => handleChatInputChange(e.target.value)}
+                    placeholder="Tulis pesan..."
+                    className="sr-focus flex-1 min-w-0 min-h-10 rounded-[6px] border border-white/15 bg-black/40 px-2.5 text-xs text-[#F3F4F6] placeholder:text-[#9CA3AF]"
+                  />
+                  <Button type="submit" variant="primary" size="sm" disabled={!chatInput.trim()}>
+                    Kirim
+                  </Button>
+                </form>
               </div>
             )}
 
