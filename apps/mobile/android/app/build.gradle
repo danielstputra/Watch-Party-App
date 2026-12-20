@@ -4,8 +4,8 @@ android {
     namespace "app.syncroom.mobile"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 10016999
-        def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.16"
+        def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 10017999
+        def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.17"
         applicationId "app.syncroom.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
