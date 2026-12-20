@@ -38,6 +38,7 @@ import { ShareModal } from "../components/ShareModal.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
 import { isScreenShareSupported } from "../lib/screen-share.js";
+import { setAppOrientation } from "../lib/orientation.js";
 
 export interface RoomPageProps {
   roomId: string;
@@ -258,6 +259,7 @@ export function RoomPage({
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
 
   const canControl = isHost || settings.controlMode === "democracy";
   const isSelfSharing = Boolean(screenSharerId && screenSharerId === selfId);
@@ -436,13 +438,24 @@ export function RoomPage({
     };
   }, [disconnect]);
 
-  // Track fullscreen changes
+  // Track fullscreen changes and auto-restore orientation on exit
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (!fs && !isLandscapeLocked) {
+        void setAppOrientation("auto");
+      }
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, [isLandscapeLocked]);
+
+  // Unlock orientation when leaving the room
+  useEffect(() => {
+    return () => {
+      void setAppOrientation("auto");
+    };
   }, []);
 
   // Mount or switch MediaAdapter when room media changes
@@ -843,12 +856,22 @@ export function RoomPage({
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
+        if (!isLandscapeLocked) {
+          void setAppOrientation("auto");
+        }
       } else {
         await el.requestFullscreen();
+        void setAppOrientation("landscape");
       }
     } catch {
       // Ignore fullscreen API restriction
     }
+  };
+
+  const handleToggleLandscape = () => {
+    const next = !isLandscapeLocked;
+    setIsLandscapeLocked(next);
+    void setAppOrientation(next ? "landscape" : "auto");
   };
 
   // Player keyboard shortcuts disabled while typing inside form fields
@@ -1143,9 +1166,10 @@ export function RoomPage({
             <button
               type="button"
               onClick={() => setTheaterMode((v) => !v)}
-              aria-label={theaterMode ? "Tampilkan panel samping" : "Mode bioskop"}
-              title={theaterMode ? "Tampilkan panel samping" : "Mode bioskop"}
-              className="sr-focus hidden lg:inline-flex min-h-11 min-w-11 rounded-[6px] border border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] items-center justify-center cursor-pointer"
+              aria-label={theaterMode ? "Tampilkan menu & obrolan" : "Sembunyikan menu & obrolan"}
+              title={theaterMode ? "Tampilkan menu & obrolan" : "Sembunyikan menu & obrolan"}
+              aria-pressed={theaterMode}
+              className="sr-focus inline-flex min-h-11 min-w-11 rounded-[6px] border border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] items-center justify-center cursor-pointer"
             >
               <svg
                 aria-hidden="true"
@@ -1166,8 +1190,10 @@ export function RoomPage({
       </header>
 
       <main
-        className={`flex-1 w-full grid grid-cols-1 grid-rows-[auto_1fr] lg:grid-rows-1 ${
-          theaterMode ? "" : "lg:grid-cols-[1fr_340px]"
+        className={`flex-1 w-full grid grid-cols-1 ${
+          theaterMode
+            ? "grid-rows-1"
+            : "grid-rows-[auto_1fr] lg:grid-rows-1 lg:grid-cols-[1fr_340px]"
         } min-h-0 lg:overflow-hidden`}
       >
         {/* Left: Video Stage & Transport Controls */}
@@ -1219,7 +1245,11 @@ export function RoomPage({
 
           <div
             ref={videoStageRef}
-            className="sticky top-0 lg:relative z-20 w-full aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0 bg-black overflow-hidden border-b border-[var(--border-subtle)] lg:border-b-0"
+            className={`${
+              theaterMode
+                ? "relative flex-1 min-h-0"
+                : "sticky top-0 lg:relative aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0"
+            } z-20 w-full bg-black overflow-hidden border-b border-[var(--border-subtle)] lg:border-b-0`}
           >
             <div ref={playerContainerRef} className={`w-full h-full ${isScreenActive ? "hidden" : ""}`} />
 
@@ -1497,7 +1527,7 @@ export function RoomPage({
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5 ml-auto">
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -1508,6 +1538,40 @@ export function RoomPage({
                   <span className="hidden sm:inline">
                     {showFloatingChat ? "Sembunyikan Overlay" : "Tampilkan Overlay"}
                   </span>
+                </Button>
+
+                <Button
+                  variant={theaterMode ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() => setTheaterMode((v) => !v)}
+                  aria-pressed={!theaterMode}
+                  aria-label={theaterMode ? "Tampilkan menu dan obrolan" : "Sembunyikan menu dan obrolan"}
+                >
+                  {theaterMode ? "Menu & Chat" : "Tutup Menu"}
+                </Button>
+
+                <Button
+                  variant={isLandscapeLocked ? "primary" : "secondary"}
+                  size="icon"
+                  onClick={handleToggleLandscape}
+                  aria-pressed={isLandscapeLocked}
+                  aria-label={isLandscapeLocked ? "Kembali ke orientasi otomatis" : "Putar ke mode landscape"}
+                  title={isLandscapeLocked ? "Orientasi otomatis" : "Mode landscape"}
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect x="2" y="7" width="20" height="10" rx="2" />
+                    <path d="M18 12h.01" />
+                  </svg>
                 </Button>
 
                 <Button

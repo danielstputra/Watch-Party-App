@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -227,6 +228,26 @@ public class SyncRoomPlayerPlugin extends Plugin {
         installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
         installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(installIntent);
+    }
+
+    @PluginMethod
+    public void setOrientation(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.resolve(new JSObject().put("applied", false));
+            return;
+        }
+        String mode = call.getString("mode", "auto");
+        final int requested;
+        if ("landscape".equalsIgnoreCase(mode)) {
+            requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        } else if ("portrait".equalsIgnoreCase(mode)) {
+            requested = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
+        } else {
+            requested = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        }
+        activity.runOnUiThread(() -> activity.setRequestedOrientation(requested));
+        call.resolve(new JSObject().put("applied", true));
     }
 
     @PluginMethod
