@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { applyTheme, loadTheme, type ThemeMode } from "./lib/api.js";
+import { UpdateModal } from "./components/UpdateModal.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { RoomPage } from "./pages/RoomPage.js";
 
@@ -48,22 +49,28 @@ export function App() {
 
   if (route.roomId) {
     return (
-      <RoomPage
-        roomId={route.roomId}
-        initialNickname={route.nickname}
-        initialPin={route.pin}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        onLeave={handleLeave}
-      />
+      <>
+        <RoomPage
+          roomId={route.roomId}
+          initialNickname={route.nickname}
+          initialPin={route.pin}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onLeave={handleLeave}
+        />
+        <UpdateModal />
+      </>
     );
   }
 
   return (
-    <LandingPage
-      theme={theme}
-      onToggleTheme={handleToggleTheme}
-      onEnterRoom={handleEnterRoom}
-    />
+    <>
+      <LandingPage
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onEnterRoom={handleEnterRoom}
+      />
+      <UpdateModal />
+    </>
   );
 }

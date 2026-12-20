@@ -25,6 +25,7 @@ function createMockPlugin(): SyncRoomPlayerPluginInterface {
     enterPictureInPicture: vi.fn(async () => ({ entered: true })),
     startVoiceForegroundService: vi.fn(async () => undefined),
     stopVoiceForegroundService: vi.fn(async () => undefined),
+    downloadAndInstallApk: vi.fn(async () => ({ started: true, needsPermission: false })),
     destroy: vi.fn(async () => undefined),
   };
 }

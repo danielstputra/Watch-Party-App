@@ -3,9 +3,12 @@ import cors from "@fastify/cors";
 import { WebSocketServer, type WebSocket } from "ws";
 import { nanoid } from "nanoid";
 import {
+  APP_VERSION,
   CreateRoomRequestSchema,
+  DEFAULT_GITHUB_REPO,
   safeParseClientMessage,
   sanitizeText,
+  type ReleaseInfoResponse,
   type ServerMessage,
 } from "@syncroom/protocol";
 import { RoomManager, type ConnectedClient, type Room } from "./room-manager.js";
@@ -39,11 +42,98 @@ export async function createServer(config: ServerConfig = {}) {
     },
   });
 
+  const DEFAULT_CHANGELOG = [
+    "Rilis perdana SyncRoom MVP v1.0.0 (Watch Party Tanpa Akun).",
+    "Sinkronisasi YouTube dan file lokal tanpa unggah ke server.",
+    "Floating overlay chat, reaksi emoji, QR Code, dan proteksi PIN.",
+    "Dukungan tema gelap/terang Cinema Utility dan aplikasi Android Capacitor.",
+  ].join("\n- ");
+
+  const RELEASE_CACHE_TTL_MS = 5 * 60 * 1000;
+  let releaseCache: { data: ReleaseInfoResponse; fetchedAt: number } | null = null;
+  const githubRepo = process.env.GITHUB_REPO ?? DEFAULT_GITHUB_REPO;
+
   app.get("/health", async () => ({
     status: "ok",
+    version: APP_VERSION,
     activeRooms: roomManager.getRoomCount(),
     uptimeSec: Math.round(process.uptime()),
   }));
+
+  app.get("/api/version", async (): Promise<ReleaseInfoResponse> => {
+    const now = Date.now();
+    if (releaseCache && now - releaseCache.fetchedAt < RELEASE_CACHE_TTL_MS) {
+      return releaseCache.data;
+    }
+
+    const fallback: ReleaseInfoResponse = {
+      latestVersion: APP_VERSION,
+      releaseName: `SyncRoom v${APP_VERSION}`,
+      changelog: `- ${DEFAULT_CHANGELOG}`,
+      publishedAt: null,
+      releaseUrl: `https://github.com/${githubRepo}/releases`,
+      apkDownloadUrl: null,
+      source: "local",
+    };
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`https://api.github.com/repos/${githubRepo}/releases/latest`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "SyncRoom-Server",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        releaseCache = { data: fallback, fetchedAt: now };
+        return fallback;
+      }
+
+      const json = (await res.json()) as {
+        tag_name?: unknown;
+        name?: unknown;
+        body?: unknown;
+        published_at?: unknown;
+        html_url?: unknown;
+        assets?: Array<{ name?: unknown; browser_download_url?: unknown }>;
+      };
+
+      const tagName = typeof json.tag_name === "string" ? json.tag_name.replace(/^v/i, "") : APP_VERSION;
+      const apkAsset = Array.isArray(json.assets)
+        ? json.assets.find(
+            (a) =>
+              typeof a.name === "string" &&
+              a.name.toLowerCase().endsWith(".apk") &&
+              typeof a.browser_download_url === "string"
+          )
+        : undefined;
+
+      const data: ReleaseInfoResponse = {
+        latestVersion: tagName,
+        releaseName: typeof json.name === "string" && json.name.trim() ? json.name : `SyncRoom v${tagName}`,
+        changelog:
+          typeof json.body === "string" && json.body.trim() ? json.body.trim() : fallback.changelog,
+        publishedAt: typeof json.published_at === "string" ? json.published_at : null,
+        releaseUrl:
+          typeof json.html_url === "string" ? json.html_url : `https://github.com/${githubRepo}/releases`,
+        apkDownloadUrl:
+          apkAsset && typeof apkAsset.browser_download_url === "string"
+            ? apkAsset.browser_download_url
+            : null,
+        source: "github",
+      };
+
+      releaseCache = { data, fetchedAt: now };
+      return data;
+    } catch {
+      releaseCache = { data: fallback, fetchedAt: now };
+      return fallback;
+    }
+  });
 
   app.post("/api/rooms", async (request, reply) => {
     const parsed = CreateRoomRequestSchema.safeParse(request.body ?? {});

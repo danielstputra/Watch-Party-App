@@ -85,7 +85,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="max-w-5xl mx-auto px-4 h-12 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-4 min-h-16 py-2.5 flex items-center justify-between gap-4">
           <a
             href="/"
             onClick={(e) => {
@@ -110,18 +110,18 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12">
-        <div className="w-full max-w-md space-y-5">
+        <div className="w-full max-w-xl flex flex-col items-center space-y-5">
           <div className="text-center space-y-2">
             <h1 className="text-[28px] sm:text-[32px] font-semibold leading-[1.2] tracking-tight">
               Nonton bareng lewat satu tautan.
             </h1>
-            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-md mx-auto">
               Tanpa akun, video otomatis sinkron. Putar tautan YouTube atau file lokal tanpa unggah
               ke server.
             </p>
           </div>
 
-          <section className="rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+          <section className="w-full max-w-md rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
             <ConnectedTabs
               ariaLabel="Pilih buat ruang baru atau gabung ruang"
               activeId={activeTab}

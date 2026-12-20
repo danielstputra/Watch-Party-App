@@ -20,6 +20,10 @@ export interface SyncRoomPlayerPluginInterface {
   enterPictureInPicture(): Promise<{ entered: boolean }>;
   startVoiceForegroundService(options: { roomId: string }): Promise<void>;
   stopVoiceForegroundService(): Promise<void>;
+  downloadAndInstallApk(options: {
+    url: string;
+    version: string;
+  }): Promise<{ started: boolean; needsPermission?: boolean }>;
   destroy(): Promise<void>;
 }
 
@@ -78,6 +82,17 @@ export async function stopVoiceSessionService(): Promise<void> {
   } catch {
     // Secondary lifecycle cleanup must never break the control plane
   }
+}
+
+export async function downloadAndInstallApkUpdate(
+  url: string,
+  version: string
+): Promise<{ started: boolean; needsPermission?: boolean }> {
+  const plugin = getNativePlayerPlugin();
+  if (!plugin) {
+    return { started: false };
+  }
+  return plugin.downloadAndInstallApk({ url, version });
 }
 
 /**

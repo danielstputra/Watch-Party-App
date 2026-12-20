@@ -1,16 +1,27 @@
 package app.syncroom.mobile;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.app.PictureInPictureParams;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
 import android.util.Rational;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.io.File;
 
 @CapacitorPlugin(name = "SyncRoomPlayer")
 public class SyncRoomPlayerPlugin extends Plugin {
@@ -119,6 +130,103 @@ public class SyncRoomPlayerPlugin extends Plugin {
         Intent intent = new Intent(getContext(), SyncRoomForegroundService.class);
         getContext().stopService(intent);
         call.resolve();
+    }
+
+    @PluginMethod
+    public void downloadAndInstallApk(PluginCall call) {
+        String downloadUrl = call.getString("url");
+        String version = call.getString("version", "latest");
+        if (downloadUrl == null || downloadUrl.trim().isEmpty()) {
+            call.reject("URL unduhan APK tidak valid.");
+            return;
+        }
+
+        Context ctx = getContext();
+        // Android 8+ requires user permission to install unknown APKs per app
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            Intent permIntent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + ctx.getPackageName())
+            );
+            permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(permIntent);
+            JSObject pending = new JSObject();
+            pending.put("started", false);
+            pending.put("needsPermission", true);
+            call.resolve(pending);
+            return;
+        }
+
+        String fileName = "syncroom-v" + version.replaceAll("[^a-zA-Z0-9._-]", "") + ".apk";
+        File targetDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (targetDir == null) {
+            call.reject("Penyimpanan unduhan tidak tersedia.");
+            return;
+        }
+        File targetFile = new File(targetDir, fileName);
+        if (targetFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            targetFile.delete();
+        }
+
+        DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) {
+            call.reject("DownloadManager tidak tersedia di perangkat ini.");
+            return;
+        }
+
+        DownloadManager.Request request = new DownloadManager.Request(Uri.parse(downloadUrl))
+                .setTitle("SyncRoom v" + version)
+                .setDescription("Mengunduh pembaruan aplikasi...")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationUri(Uri.fromFile(targetFile))
+                .setMimeType("application/vnd.android.package-archive");
+
+        long downloadId = dm.enqueue(request);
+
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                long finishedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+                if (finishedId != downloadId) {
+                    return;
+                }
+                try {
+                    context.unregisterReceiver(this);
+                } catch (IllegalArgumentException ignored) {
+                    // Receiver already released
+                }
+                launchApkInstaller(context, targetFile);
+            }
+        };
+
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            ctx.registerReceiver(receiver, filter);
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("started", true);
+        ret.put("needsPermission", false);
+        call.resolve(ret);
+    }
+
+    private void launchApkInstaller(Context context, File apkFile) {
+        if (!apkFile.exists()) {
+            return;
+        }
+        Uri apkUri = FileProvider.getUriForFile(
+                context,
+                context.getPackageName() + ".fileprovider",
+                apkFile
+        );
+        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(installIntent);
     }
 
     @PluginMethod

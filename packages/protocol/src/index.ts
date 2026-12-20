@@ -257,6 +257,40 @@ export const RoomInfoResponseSchema = z.object({
 });
 export type RoomInfoResponse = z.infer<typeof RoomInfoResponseSchema>;
 
+export const APP_VERSION = "1.0.0";
+export const DEFAULT_GITHUB_REPO = "danielstputra/Watch-Party-App";
+
+export const ReleaseInfoResponseSchema = z.object({
+  latestVersion: z.string(),
+  releaseName: z.string(),
+  changelog: z.string(),
+  publishedAt: z.string().nullable(),
+  releaseUrl: z.string(),
+  apkDownloadUrl: z.string().nullable(),
+  source: z.enum(["github", "local"]),
+});
+export type ReleaseInfoResponse = z.infer<typeof ReleaseInfoResponseSchema>;
+
+export function compareSemver(a: string, b: string): number {
+  const clean = (v: string) =>
+    v
+      .trim()
+      .replace(/^v/i, "")
+      .split("-")[0]
+      ?.split(".")
+      .map((n) => Number.parseInt(n, 10) || 0) ?? [0, 0, 0];
+  const pa = clean(a);
+  const pb = clean(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const da = pa[i] ?? 0;
+    const db = pb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
 export function sanitizeText(input: string): string {
   return input
     .replace(/&/g, "&amp;")

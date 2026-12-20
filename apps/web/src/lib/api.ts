@@ -1,8 +1,10 @@
 import {
   CreateRoomResponseSchema,
+  ReleaseInfoResponseSchema,
   RoomInfoResponseSchema,
   type ControlMode,
   type CreateRoomResponse,
+  type ReleaseInfoResponse,
   type RoomInfoResponse,
 } from "@syncroom/protocol";
 
@@ -84,6 +86,18 @@ export async function fetchRoomInfoApi(roomId: string): Promise<RoomInfoResponse
     };
   }
   throw new Error("Tidak bisa memeriksa status ruang. Periksa koneksi ke server.");
+}
+
+export async function fetchLatestReleaseApi(): Promise<ReleaseInfoResponse | null> {
+  try {
+    const res = await fetch(`${getApiBaseUrl()}/api/version`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const payload = await safeParseJson(res);
+    const parsed = ReleaseInfoResponseSchema.safeParse(payload);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export function saveHostToken(roomId: string, token: string): void {
