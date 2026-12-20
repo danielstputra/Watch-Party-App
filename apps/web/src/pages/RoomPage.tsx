@@ -1782,7 +1782,7 @@ export function RoomPage({
                 <div className="pt-4 border-t border-[var(--border)] space-y-3">
                   <h2 className="text-sm font-semibold">Obrolan Suara (Voice Chat)</h2>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Ngobrol langsung tanpa mengetik lewat WebRTC P2P.
+                    Ngobrol langsung tanpa mengetik lewat WebRTC P2P. Suara Anda sendiri tidak diputar ulang ke perangkat Anda agar tidak menggema.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <Button

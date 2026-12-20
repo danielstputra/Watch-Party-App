@@ -60,6 +60,10 @@ export class VoiceChatManager {
 
     this.localStream = stream;
     this.isMuted = false;
+    const ctx = this.ensureAudioContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
     this.startVadLoop();
   }
 
@@ -186,7 +190,11 @@ export class VoiceChatManager {
       if (!audio) {
         audio = document.createElement("audio");
         audio.autoplay = true;
+        audio.muted = false;
+        audio.volume = 1.0;
+        audio.style.display = "none";
         audio.setAttribute("playsinline", "true");
+        document.body.appendChild(audio);
         this.audioEls.set(peerId, audio);
       }
       audio.srcObject = stream;
@@ -270,6 +278,7 @@ export class VoiceChatManager {
     const audio = this.audioEls.get(peerId);
     if (audio) {
       audio.srcObject = null;
+      audio.remove();
       this.audioEls.delete(peerId);
     }
     const existing = this.peers.get(peerId);
