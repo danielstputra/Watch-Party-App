@@ -1,0 +1,193 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #0f1115;
+  --bg-surface: #171a21;
+  --bg-elevated: #20242e;
+  --border-subtle: #2b313f;
+  --border-strong: #3c4457;
+  --text-primary: #f3f4f6;
+  --text-secondary: #a1a8b8;
+  --text-muted: #7a8294;
+  --accent-primary: #e5a93b;
+  --accent-hover: #f0b94d;
+  --accent-fg: #0f1115;
+  --accent-soft: rgba(229, 169, 59, 0.14);
+  --status-synced: #34d399;
+  --status-synced-bg: rgba(52, 211, 153, 0.14);
+  --status-buffering: #fbbf24;
+  --status-buffering-bg: rgba(251, 191, 36, 0.14);
+  --status-error: #f87171;
+  --status-error-bg: rgba(248, 113, 113, 0.14);
+  --status-error-border: rgba(248, 113, 113, 0.42);
+  --overlay-bg: rgba(15, 17, 21, 0.78);
+
+  /* Compatibility aliases for shared @syncroom/ui primitives */
+  --canvas: var(--bg-canvas);
+  --surface-panel: var(--bg-surface);
+  --surface-card: var(--bg-surface);
+  --surface-hover: var(--bg-elevated);
+  --accent: var(--accent-primary);
+  --border: var(--border-subtle);
+  --border-focus: var(--accent-primary);
+  --focus-ring: rgba(229, 169, 59, 0.35);
+  --status-ok: var(--status-synced);
+  --status-warn: var(--status-buffering);
+  --status-warn-bg: var(--status-buffering-bg);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f5f3ee;
+  --bg-surface: #ece9e1;
+  --bg-elevated: #ffffff;
+  --border-subtle: #d5d0c5;
+  --border-strong: #bab3a4;
+  --text-primary: #181a1f;
+  --text-secondary: #4b5262;
+  --text-muted: #646b7a;
+  --accent-primary: #b45309;
+  --accent-hover: #92400e;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(180, 83, 9, 0.12);
+  --status-synced: #047857;
+  --status-synced-bg: rgba(4, 120, 87, 0.12);
+  --status-buffering: #b45309;
+  --status-buffering-bg: rgba(180, 83, 9, 0.12);
+  --status-error: #b91c1c;
+  --status-error-bg: rgba(185, 28, 28, 0.1);
+  --status-error-border: rgba(185, 28, 28, 0.35);
+  --overlay-bg: rgba(15, 17, 21, 0.78);
+
+  --canvas: var(--bg-canvas);
+  --surface-panel: var(--bg-surface);
+  --surface-card: var(--bg-elevated);
+  --surface-hover: #e3ded4;
+  --accent: var(--accent-primary);
+  --border: var(--border-subtle);
+  --border-focus: var(--accent-primary);
+  --focus-ring: rgba(180, 83, 9, 0.28);
+  --status-ok: var(--status-synced);
+  --status-warn: var(--status-buffering);
+  --status-warn-bg: var(--status-buffering-bg);
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  button,
+  a[href],
+  summary,
+  select,
+  label[for],
+  [role="button"],
+  [role="tab"],
+  [role="switch"] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-mono-time {
+  font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-input {
+  min-height: 44px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 6px;
+  transition: border-color 150ms ease-out;
+}
+
+.sr-input::placeholder {
+  color: var(--text-muted);
+}
+
+.sr-input:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.sr-input:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-color: var(--accent-primary);
+}
+
+.sr-focus:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--accent-primary);
+}
+
+@keyframes sr-float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-140px) scale(1.04);
+  }
+}
+
+.sr-reaction-float {
+  animation: sr-float-up 1.2s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-reaction-float {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

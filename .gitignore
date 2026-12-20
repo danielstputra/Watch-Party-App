@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.turbo/
+*.log
+.env
+.env.local
+coverage/
+test-results/
+playwright-report/
+.DS_Store
+Thumbs.db

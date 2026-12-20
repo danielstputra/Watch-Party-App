@@ -1,0 +1,9 @@
+[package]
+name = "syncroom-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+syncroom-protocol.workspace = true
+syncroom-sync-engine.workspace = true

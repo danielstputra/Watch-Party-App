@@ -1,0 +1,1289 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ALLOWED_REACTIONS,
+  type ReactionEmoji,
+} from "@syncroom/protocol";
+import {
+  LocalFileAdapter,
+  YouTubeAdapter,
+  checkDurationMismatch,
+  computeLocalFileFingerprint,
+  convertSrtToVtt,
+  detectCodecWarning,
+  extractYouTubeVideoId,
+  isSubtitleWithinLimit,
+  isSupportedSubtitleFileName,
+  type MediaAdapter,
+} from "@syncroom/adapters";
+import { formatTimecode } from "@syncroom/sync-engine";
+import { Button, ConnectedTabs, FloatingReactions, ToggleSwitch } from "@syncroom/ui";
+import { useRoomStore } from "../store/useRoomStore.js";
+import {
+  fetchRoomInfoApi,
+  loadHostToken,
+  loadNickname,
+  saveNickname,
+  type ThemeMode,
+} from "../lib/api.js";
+import { ShareModal } from "../components/ShareModal.js";
+import { ThemeToggle } from "../components/ThemeToggle.js";
+
+export interface RoomPageProps {
+  roomId: string;
+  initialNickname?: string;
+  initialPin?: string;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onLeave: () => void;
+}
+
+export function RoomPage({
+  roomId,
+  initialNickname,
+  initialPin,
+  theme,
+  onToggleTheme,
+  onLeave,
+}: RoomPageProps) {
+  const {
+    status,
+    selfId,
+    isHost,
+    errorMessage,
+    errorCode,
+    participants,
+    messages,
+    reactions,
+    media,
+    playback,
+    settings,
+    subtitle,
+    syncHealth,
+    lastDriftMs,
+    rttMs,
+    connect,
+    disconnect,
+    sendControlPlay,
+    sendControlPause,
+    sendControlSeek,
+    sendMedia,
+    sendChat,
+    sendReaction,
+    sendSettings,
+    sendSubtitle,
+    clearSubtitle,
+    sendBuffering,
+    sendLocalMediaStatus,
+    evaluateDrift,
+    clearError,
+  } = useRoomStore();
+
+  // Pre-join gate state when arriving via direct shared link
+  const [checkingRoom, setCheckingRoom] = useState(false);
+  const [roomExists, setRoomExists] = useState<boolean | null>(null);
+  const [roomHasPin, setRoomHasPin] = useState(false);
+  const [joinName, setJoinName] = useState(() => initialNickname || loadNickname());
+  const [joinPin, setJoinPin] = useState(() => initialPin ?? "");
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [joinedAttempted, setJoinedAttempted] = useState(false);
+
+  // Player & UI states
+  const playerContainerRef = useRef<HTMLDivElement>(null);
+  const videoStageRef = useRef<HTMLDivElement>(null);
+  const adapterRef = useRef<MediaAdapter | null>(null);
+  const applyingRemoteRef = useRef(false);
+  const localFileRef = useRef<File | null>(null);
+
+  const [activeTab, setActiveTab] = useState<"chat" | "participants" | "media">("chat");
+  const [chatInput, setChatInput] = useState("");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [mediaFeedback, setMediaFeedback] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [codecWarning, setCodecWarning] = useState<string | null>(null);
+  const [mismatchWarning, setMismatchWarning] = useState<string | null>(null);
+  const [localReady, setLocalReady] = useState(false);
+  const [localTime, setLocalTime] = useState(0);
+  const [localDuration, setLocalDuration] = useState(0);
+  const [showFloatingChat, setShowFloatingChat] = useState(true);
+  const [theaterMode, setTheaterMode] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const canControl = isHost || settings.controlMode === "democracy";
+  const bufferingUsers = participants.filter((p) => p.isBuffering);
+
+  // Check room metadata on mount
+  useEffect(() => {
+    let cancelled = false;
+    setCheckingRoom(true);
+    setGateError(null);
+
+    fetchRoomInfoApi(roomId)
+      .then((info) => {
+        if (cancelled) return;
+        setRoomExists(info.exists);
+        setRoomHasPin(info.hasPin);
+        setCheckingRoom(false);
+
+        const hasHostToken = Boolean(loadHostToken(roomId));
+        const usableName = (initialNickname || loadNickname()).trim();
+
+        // Auto-connect if we came straight from create/join form OR host recovering session
+        if (info.exists && usableName && (initialNickname || hasHostToken || !info.hasPin)) {
+          if (initialNickname || hasHostToken) {
+            setJoinedAttempted(true);
+            connect({
+              roomId,
+              nickname: usableName,
+              pin: initialPin || undefined,
+            });
+          }
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setCheckingRoom(false);
+        setGateError(err instanceof Error ? err.message : "Gagal menghubungi server.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, initialNickname, initialPin, connect]);
+
+  // Cleanup WebSocket and player adapter on unmount
+  useEffect(() => {
+    return () => {
+      adapterRef.current?.destroy();
+      adapterRef.current = null;
+      disconnect();
+    };
+  }, [disconnect]);
+
+  // Track fullscreen changes
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  // Mount or switch MediaAdapter when room media changes
+  useEffect(() => {
+    const container = playerContainerRef.current;
+    if (!container || !media) {
+      if (adapterRef.current) {
+        adapterRef.current.destroy();
+        adapterRef.current = null;
+      }
+      setLocalTime(0);
+      setLocalDuration(0);
+      return;
+    }
+
+    // Reuse existing adapter if same media
+    if (
+      media.adapter === "youtube" &&
+      adapterRef.current instanceof YouTubeAdapter &&
+      adapterRef.current.getVideoId() === media.mediaId
+    ) {
+      return;
+    }
+    if (media.adapter === "local-file" && adapterRef.current instanceof LocalFileAdapter) {
+      return;
+    }
+
+    // Destroy previous adapter before mounting new one
+    if (adapterRef.current) {
+      adapterRef.current.destroy();
+      adapterRef.current = null;
+    }
+
+    setMediaError(null);
+    setLocalReady(false);
+    setMismatchWarning(null);
+
+    let newAdapter: MediaAdapter;
+    if (media.adapter === "youtube") {
+      newAdapter = new YouTubeAdapter(media.mediaId);
+    } else {
+      newAdapter = new LocalFileAdapter(localFileRef.current);
+    }
+
+    adapterRef.current = newAdapter;
+
+    const unsubscribe = newAdapter.onStateChange((event) => {
+      setLocalTime(event.currentTime);
+      if (event.duration > 0) setLocalDuration(event.duration);
+
+      if (event.type === "error" && event.errorMessage) {
+        setMediaError(event.errorMessage);
+        return;
+      }
+
+      if (event.type === "buffering") {
+        sendBuffering(true, event.currentTime);
+      } else if (event.type === "playing") {
+        sendBuffering(false, event.currentTime);
+      }
+
+      if (event.type === "ready" && media.adapter === "local-file") {
+        const isMismatch = checkDurationMismatch(media.durationSec, event.duration);
+        setLocalReady(true);
+        setMismatchWarning(
+          isMismatch
+            ? `Durasi file lokal (${formatTimecode(event.duration)}) berbeda lebih dari 3 detik dari file host (${formatTimecode(media.durationSec)}). Pastikan kalian memutar versi video yang sama.`
+            : null
+        );
+        sendLocalMediaStatus(true, isMismatch);
+      }
+
+      if (applyingRemoteRef.current) return;
+      if (!useRoomStore.getState().isHost && useRoomStore.getState().settings.controlMode !== "democracy") {
+        return;
+      }
+
+      if (event.type === "play") {
+        sendControlPlay(event.currentTime);
+      } else if (event.type === "pause") {
+        sendControlPause(event.currentTime);
+      } else if (event.type === "seeked") {
+        sendControlSeek(event.currentTime);
+      }
+    });
+
+    newAdapter
+      .mount(container)
+      .then(() => {
+        if (media.adapter === "youtube") {
+          setLocalReady(true);
+          const currentSubtitle = useRoomStore.getState().subtitle;
+          if (currentSubtitle) {
+            newAdapter.setSubtitleTrack(currentSubtitle.vttContent, currentSubtitle.label);
+          }
+        }
+      })
+      .catch((err) => {
+        setMediaError(err instanceof Error ? err.message : "Gagal memuat media.");
+      });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [media, sendBuffering, sendControlPause, sendControlPlay, sendControlSeek, sendLocalMediaStatus]);
+
+  // Apply subtitle updates to active adapter
+  useEffect(() => {
+    adapterRef.current?.setSubtitleTrack(subtitle?.vttContent ?? null, subtitle?.label ?? "Subtitle");
+  }, [subtitle]);
+
+  // Apply remote playback state transitions
+  useEffect(() => {
+    const adapter = adapterRef.current;
+    if (!adapter || !media) return;
+
+    applyingRemoteRef.current = true;
+    const action = evaluateDrift(adapter.getCurrentTime(), adapter.getDuration());
+
+    if (action.kind === "hard-seek") {
+      void adapter.seek(action.targetTimeSec);
+      adapter.setPlaybackRate(action.targetRate);
+    } else if (action.kind === "soft-sync") {
+      adapter.setPlaybackRate(action.targetRate);
+    } else {
+      adapter.setPlaybackRate(playback.playbackRate);
+    }
+
+    if (playback.isPlaying) {
+      void adapter.play();
+    } else {
+      void adapter.pause();
+    }
+
+    const resetTimer = window.setTimeout(() => {
+      applyingRemoteRef.current = false;
+    }, 350);
+
+    return () => window.clearTimeout(resetTimer);
+  }, [playback, media, evaluateDrift]);
+
+  // Periodic 3-tier drift check every 2.5 seconds (ARCHITECTURE.md 3.3)
+  useEffect(() => {
+    if (status !== "connected" || !media) return;
+
+    const interval = window.setInterval(() => {
+      const adapter = adapterRef.current;
+      if (!adapter) return;
+      const curTime = adapter.getCurrentTime();
+      const dur = adapter.getDuration();
+      setLocalTime(curTime);
+      if (dur > 0) setLocalDuration(dur);
+
+      const action = evaluateDrift(curTime, dur);
+      if (action.kind === "hard-seek") {
+        applyingRemoteRef.current = true;
+        void adapter.seek(action.targetTimeSec);
+        adapter.setPlaybackRate(action.targetRate);
+        window.setTimeout(() => {
+          applyingRemoteRef.current = false;
+        }, 300);
+      } else if (action.kind === "soft-sync") {
+        adapter.setPlaybackRate(action.targetRate);
+      } else {
+        adapter.setPlaybackRate(useRoomStore.getState().playback.playbackRate);
+      }
+    }, 2500);
+
+    return () => window.clearInterval(interval);
+  }, [status, media, evaluateDrift]);
+
+  const handleGateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setGateError(null);
+    clearError();
+
+    const cleanName = joinName.trim();
+    if (!cleanName) {
+      setGateError("Masukkan nama panggilan terlebih dahulu.");
+      return;
+    }
+    if (roomHasPin && !/^\d{4,6}$/.test(joinPin.trim())) {
+      setGateError("Masukkan PIN ruang 4 sampai 6 angka.");
+      return;
+    }
+
+    saveNickname(cleanName);
+    setJoinedAttempted(true);
+    connect({
+      roomId,
+      nickname: cleanName,
+      pin: joinPin.trim() || undefined,
+    });
+  };
+
+  const handleLoadYouTube = (e: React.FormEvent) => {
+    e.preventDefault();
+    setMediaError(null);
+    setMediaFeedback(null);
+
+    const videoId = extractYouTubeVideoId(youtubeUrl);
+    if (!videoId) {
+      setMediaError("Tautan YouTube tidak dikenali. Gunakan tautan watch, youtu.be, atau shorts.");
+      return;
+    }
+
+    sendMedia({
+      adapter: "youtube",
+      mediaId: videoId,
+      title: `YouTube (${videoId})`,
+      durationSec: 0,
+    });
+    setYoutubeUrl("");
+    setMediaFeedback("Video YouTube dimuat untuk seluruh peserta.");
+  };
+
+  const handleSelectLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setMediaError(null);
+    setMediaFeedback(null);
+    setCodecWarning(detectCodecWarning(file.name));
+    localFileRef.current = file;
+
+    // Read duration locally without uploading file
+    const tempUrl = URL.createObjectURL(file);
+    const probeVideo = document.createElement("video");
+    probeVideo.preload = "metadata";
+    probeVideo.src = tempUrl;
+
+    const probedDuration = await new Promise<number>((resolve) => {
+      const timeout = window.setTimeout(() => resolve(0), 4000);
+      probeVideo.onloadedmetadata = () => {
+        window.clearTimeout(timeout);
+        resolve(Number.isFinite(probeVideo.duration) ? probeVideo.duration : 0);
+      };
+      probeVideo.onerror = () => {
+        window.clearTimeout(timeout);
+        resolve(0);
+      };
+    });
+    URL.revokeObjectURL(tempUrl);
+
+    const fp = await computeLocalFileFingerprint(file, probedDuration);
+    if (fp.codecWarning) {
+      setCodecWarning(fp.codecWarning);
+    }
+
+    // If a local file is already active in the room and user is a guest matching it
+    if (media?.adapter === "local-file" && !canControl) {
+      if (adapterRef.current instanceof LocalFileAdapter) {
+        adapterRef.current.setFile(file);
+      }
+      const isMismatch = checkDurationMismatch(media.durationSec, probedDuration);
+      setLocalReady(true);
+      setMismatchWarning(
+        isMismatch
+          ? `Durasi file lokal (${formatTimecode(probedDuration)}) berbeda lebih dari 3 detik dari file host (${formatTimecode(media.durationSec)}).`
+          : null
+      );
+      sendLocalMediaStatus(true, isMismatch);
+      setMediaFeedback(`File lokal dipilih: ${file.name}`);
+      return;
+    }
+
+    // Host (or democracy participant) sets the room's local file descriptor
+    if (adapterRef.current instanceof LocalFileAdapter) {
+      adapterRef.current.setFile(file);
+    }
+    sendMedia({
+      adapter: "local-file",
+      mediaId: fp.fingerprint,
+      title: file.name,
+      durationSec: probedDuration,
+      fingerprint: fp.fingerprint,
+      fileSizeBytes: fp.fileSizeBytes,
+    });
+    setLocalReady(true);
+    setMediaFeedback(`File lokal siap diputar (tidak diunggah ke server): ${file.name}`);
+  };
+
+  const handleSelectSubtitle = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMediaError(null);
+    setMediaFeedback(null);
+
+    if (!isSupportedSubtitleFileName(file.name)) {
+      setMediaError("Format subtitle harus .srt atau .vtt.");
+      return;
+    }
+
+    const raw = await file.text();
+    const vtt = convertSrtToVtt(raw);
+    if (!isSubtitleWithinLimit(vtt)) {
+      setMediaError("Ukuran file subtitle melebihi batas maksimal 512 KB.");
+      return;
+    }
+
+    sendSubtitle(file.name, vtt);
+    setMediaFeedback(`Subtitle dibagikan ke ruang: ${file.name}`);
+  };
+
+  const handleChatSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = chatInput.trim();
+    if (!text) return;
+    sendChat(text);
+    setChatInput("");
+  };
+
+  const handleCopyLink = async () => {
+    const url = `${window.location.origin}/room/${roomId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setShareOpen(true);
+    }
+  };
+
+  const handleTogglePlay = () => {
+    if (!canControl || !media) return;
+    const t = adapterRef.current?.getCurrentTime() ?? localTime;
+    if (playback.isPlaying) {
+      sendControlPause(t);
+    } else {
+      sendControlPlay(t);
+    }
+  };
+
+  const handleSeekRelative = (deltaSec: number) => {
+    if (!canControl || !media) return;
+    const cur = adapterRef.current?.getCurrentTime() ?? localTime;
+    const target = Math.max(0, cur + deltaSec);
+    sendControlSeek(target);
+  };
+
+  const handleToggleMute = () => {
+    const next = !isMuted;
+    setIsMuted(next);
+    adapterRef.current?.setMuted(next);
+  };
+
+  const handleToggleFullscreen = async () => {
+    const el = videoStageRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen API restriction
+    }
+  };
+
+  // Player keyboard shortcuts disabled while typing inside form fields
+  useEffect(() => {
+    if (status !== "connected") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (canControl && media) {
+          const t = adapterRef.current?.getCurrentTime() ?? localTime;
+          if (playback.isPlaying) sendControlPause(t);
+          else sendControlPlay(t);
+        }
+      } else if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        void handleToggleFullscreen();
+      } else if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        setIsMuted((prev) => {
+          const next = !prev;
+          adapterRef.current?.setMuted(next);
+          return next;
+        });
+      } else if (e.key === "c" || e.key === "C") {
+        e.preventDefault();
+        setTheaterMode((prev) => !prev);
+      } else if (e.key === "ArrowLeft" && canControl && media) {
+        e.preventDefault();
+        const cur = adapterRef.current?.getCurrentTime() ?? localTime;
+        sendControlSeek(Math.max(0, cur - 5));
+      } else if (e.key === "ArrowRight" && canControl && media) {
+        e.preventDefault();
+        const cur = adapterRef.current?.getCurrentTime() ?? localTime;
+        sendControlSeek(Math.max(0, cur + 5));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [status, canControl, media, localTime, playback.isPlaying, sendControlPause, sendControlPlay, sendControlSeek]);
+
+  const handleReactionClick = (emoji: ReactionEmoji) => {
+    sendReaction(emoji);
+  };
+
+  // =========================================================================
+  // Loading / Not Found / Pre-Join PIN Gate States (R-27)
+  // =========================================================================
+  if (checkingRoom) {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-6 bg-[var(--canvas)] text-[var(--text-primary)]">
+        <p className="text-sm text-[var(--text-secondary)]">Memeriksa ruang {roomId}...</p>
+      </div>
+    );
+  }
+
+  if (roomExists === false || errorCode === "ROOM_NOT_FOUND") {
+    return (
+      <div className="min-h-dvh flex flex-col items-center justify-center p-6 bg-[var(--canvas)] text-[var(--text-primary)]">
+        <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-6 text-center space-y-4">
+          <h1 className="text-xl font-semibold">Ruang tidak ditemukan</h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Ruang <span className="font-mono-time">{roomId}</span> mungkin sudah berakhir atau kode
+            tautan tidak sesuai.
+          </p>
+          <Button variant="primary" onClick={onLeave} className="w-full">
+            Kembali ke Beranda
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (
+    status !== "connected" &&
+    (!joinedAttempted || errorCode === "PIN_REQUIRED" || errorCode === "INVALID_PIN" || status === "error")
+  ) {
+    return (
+      <div className="min-h-dvh flex flex-col bg-[var(--canvas)] text-[var(--text-primary)]">
+        <header className="w-full border-b border-[var(--border)] bg-[var(--surface-panel)]">
+          <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onLeave();
+              }}
+              className="sr-focus flex items-center gap-2 rounded-lg py-1 font-semibold"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </span>
+              SyncRoom
+            </a>
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleGateSubmit}
+            className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface-card)] p-6 space-y-4"
+          >
+            <div>
+              <h1 className="text-xl font-semibold">Masuk ke Ruang Nonton</h1>
+              <p className="text-sm text-[var(--text-secondary)] mt-1">
+                Kode ruang: <span className="font-mono-time text-[var(--text-primary)]">{roomId}</span>
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="gate-nickname" className="block text-sm font-medium">
+                Nama panggilan
+              </label>
+              <input
+                id="gate-nickname"
+                type="text"
+                maxLength={32}
+                value={joinName}
+                onChange={(e) => setJoinName(e.target.value)}
+                placeholder="Contoh: Dita"
+                className="sr-input w-full px-3.5 text-sm"
+                autoFocus
+              />
+            </div>
+
+            {(roomHasPin || errorCode === "PIN_REQUIRED" || errorCode === "INVALID_PIN") && (
+              <div className="space-y-1.5">
+                <label htmlFor="gate-pin" className="block text-sm font-medium">
+                  PIN ruang
+                </label>
+                <input
+                  id="gate-pin"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={joinPin}
+                  onChange={(e) => setJoinPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="4 sampai 6 angka"
+                  className="sr-input w-full px-3.5 text-sm font-mono-time tracking-widest"
+                />
+              </div>
+            )}
+
+            {(gateError || errorMessage) && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3.5 py-2.5 text-sm text-[var(--status-error)]"
+              >
+                {gateError || errorMessage}
+              </div>
+            )}
+
+            <Button type="submit" variant="primary" className="w-full" disabled={status === "connecting"}>
+              {status === "connecting" ? "Menghubungkan..." : "Gabung Ruang"}
+            </Button>
+          </form>
+        </main>
+      </div>
+    );
+  }
+
+  const syncLabel =
+    status !== "connected"
+      ? "Menghubungkan"
+      : syncHealth === "soft-sync"
+        ? `Koreksi · ${lastDriftMs}ms`
+        : syncHealth === "hard-seek"
+          ? "Menyelaraskan"
+          : `Tersinkron · ${rttMs}ms`;
+
+  const syncDotClass =
+    status !== "connected"
+      ? "bg-[var(--status-buffering)]"
+      : syncHealth === "synced"
+        ? "bg-[var(--status-synced)]"
+        : "bg-[var(--status-buffering)]";
+
+  const recentOverlayMessages = messages.filter((m) => !m.isSystem).slice(-5);
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <header className="w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-4 h-12 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onLeave}
+              aria-label="Kembali ke beranda"
+              className="sr-focus min-h-11 px-2.5 rounded-lg flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)]"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </span>
+              <span className="font-semibold hidden sm:inline">SyncRoom</span>
+            </button>
+
+            <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-card)] text-xs">
+              <span className={`h-2 w-2 rounded-full ${syncDotClass}`} aria-hidden="true" />
+              <span className="text-[var(--text-secondary)]">{syncLabel}</span>
+            </div>
+
+            <span className="font-mono-time text-xs text-[var(--text-secondary)] truncate hidden lg:inline">
+              {roomId}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <Button variant="secondary" size="sm" onClick={handleCopyLink}>
+              {copiedLink ? "Disalin" : "Salin Tautan"}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+              QR Code
+            </Button>
+            <button
+              type="button"
+              onClick={() => setTheaterMode((v) => !v)}
+              aria-label={theaterMode ? "Tampilkan panel samping" : "Mode bioskop"}
+              title={theaterMode ? "Tampilkan panel samping" : "Mode bioskop"}
+              className="sr-focus hidden lg:inline-flex min-h-11 min-w-11 rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] items-center justify-center cursor-pointer"
+            >
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                {!theaterMode && <path d="M15 4v16" />}
+              </svg>
+            </button>
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          </div>
+        </div>
+      </header>
+
+      <main
+        className={`flex-1 w-full max-w-[1600px] mx-auto grid grid-cols-1 ${
+          theaterMode ? "" : "lg:grid-cols-[1fr_320px]"
+        } min-h-0`}
+      >
+        {/* Left: Video Stage & Transport Controls */}
+        <section className="flex flex-col min-w-0 bg-[var(--canvas)]">
+          {/* Notification banners for real states */}
+          {errorMessage && (
+            <div
+              role="alert"
+              className="px-4 py-2.5 bg-[var(--status-error-bg)] border-b border-[var(--status-error-border)] text-sm text-[var(--status-error)] flex items-center justify-between gap-3"
+            >
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={clearError}
+                className="sr-focus min-h-8 px-2 text-xs underline cursor-pointer shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          {bufferingUsers.length > 0 && (
+            <div className="px-4 py-2 bg-[var(--status-warn-bg)] border-b border-[var(--border)] text-xs text-[var(--text-primary)]">
+              Sedang buffering: {bufferingUsers.map((u) => u.nickname).join(", ")}
+            </div>
+          )}
+
+          {mismatchWarning && (
+            <div
+              role="alert"
+              className="px-4 py-2.5 bg-[var(--status-error-bg)] border-b border-[var(--status-error-border)] text-xs text-[var(--status-error)]"
+            >
+              {mismatchWarning}
+            </div>
+          )}
+
+          {codecWarning && (
+            <div className="px-4 py-2 bg-[var(--status-warn-bg)] border-b border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center justify-between gap-2">
+              <span>{codecWarning}</span>
+              <button
+                type="button"
+                onClick={() => setCodecWarning(null)}
+                className="sr-focus text-xs underline cursor-pointer shrink-0"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
+          <div
+            ref={videoStageRef}
+            className="sticky top-0 lg:relative z-20 w-full aspect-video bg-black overflow-hidden border-b border-[var(--border-subtle)]"
+          >
+            <div ref={playerContainerRef} className="w-full h-full" />
+
+            {/* Honest Empty State when no media is loaded yet */}
+            {!media && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0C0F] text-[#F4F4F5]">
+                <h1 className="text-lg sm:text-xl font-semibold">Belum ada video dipilih</h1>
+                <p className="text-sm text-[#A1A1AA] mt-2 max-w-md">
+                  {canControl
+                    ? "Buka tab Media untuk menempel tautan YouTube atau memilih file film lokal dari perangkat Anda."
+                    : "Menunggu host memilih video YouTube atau file lokal untuk mulai menonton."}
+                </p>
+                {canControl && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="mt-5"
+                    onClick={() => setActiveTab("media")}
+                  >
+                    Pilih Video
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Local file prompt when guest hasn't selected their copy yet */}
+            {media?.adapter === "local-file" && !localReady && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0C0F]/95 text-[#F4F4F5] z-10">
+                <h2 className="text-lg font-semibold">Pilih file lokal di perangkat Anda</h2>
+                <p className="text-sm text-[#A1A1AA] mt-2 max-w-md">
+                  Host sedang memutar <span className="text-white">{media.title ?? "file lokal"}</span>{" "}
+                  ({formatTimecode(media.durationSec)}). File tidak diunggah ke server.
+                </p>
+                <label className="sr-focus mt-5 inline-flex min-h-11 items-center px-5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-medium text-sm cursor-pointer">
+                  Pilih File Video
+                  <input
+                    type="file"
+                    accept="video/*,.mkv,.mp4,.webm,.mov"
+                    onChange={handleSelectLocalFile}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            )}
+
+            {showFloatingChat && (isFullscreen || recentOverlayMessages.length > 0) && media && (
+              <div className="pointer-events-none absolute left-3 bottom-14 sm:bottom-16 z-20 max-w-xs sm:max-w-sm space-y-1.5">
+                {recentOverlayMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className="px-3 py-1.5 rounded-[6px] bg-[var(--overlay-bg)] text-xs sm:text-sm text-[#F3F4F6] leading-snug"
+                  >
+                    <span className="font-semibold text-[#E5A93B] mr-1.5">{msg.senderName}:</span>
+                    <span>{msg.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Transient floating emoji reactions (FR-11) */}
+            <FloatingReactions items={reactions} />
+          </div>
+
+          {/* Playback Controls & Reaction Bar */}
+          <div className="px-3 sm:px-4 py-3 bg-[var(--surface-panel)] border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <Button
+                variant="secondary"
+                size="icon"
+                onClick={handleTogglePlay}
+                disabled={!canControl || !media}
+                aria-label={playback.isPlaying ? "Jeda video" : "Putar video"}
+                title={canControl ? (playback.isPlaying ? "Jeda" : "Putar") : "Terkunci oleh host"}
+              >
+                {playback.isPlaying ? (
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M6 5h4v14H6zM14 5h4v14h-4z" />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                )}
+              </Button>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleSeekRelative(-5)}
+                disabled={!canControl || !media}
+                aria-label="Mundur 5 detik"
+              >
+                -5d
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => handleSeekRelative(5)}
+                disabled={!canControl || !media}
+                aria-label="Maju 5 detik"
+              >
+                +5d
+              </Button>
+              <Button
+                variant="secondary"
+                size="icon"
+                onClick={handleToggleMute}
+                disabled={!media}
+                aria-label={isMuted ? "Aktifkan suara" : "Bisukan suara"}
+                title={isMuted ? "Aktifkan suara (M)" : "Bisukan (M)"}
+              >
+                {isMuted ? (
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                    <path d="M23 9l-6 6M17 9l6 6" />
+                  </svg>
+                ) : (
+                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  </svg>
+                )}
+              </Button>
+
+              <span className="font-mono-time text-xs sm:text-sm text-[var(--text-secondary)] px-1.5">
+                {formatTimecode(localTime)}
+                {localDuration > 0 ? ` / ${formatTimecode(localDuration)}` : ""}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 max-w-full py-0.5">
+              {ALLOWED_REACTIONS.slice(0, 6).map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => handleReactionClick(emoji)}
+                  aria-label={`Kirim reaksi ${emoji}`}
+                  className="sr-focus min-h-11 min-w-11 rounded-lg border border-transparent hover:border-[var(--border)] hover:bg-[var(--surface-hover)] flex items-center justify-center text-lg cursor-pointer shrink-0 transition-colors"
+                >
+                  {emoji}
+                </button>
+              ))}
+
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowFloatingChat((v) => !v)}
+                aria-pressed={showFloatingChat}
+              >
+                <span className="sm:hidden">{showFloatingChat ? "Overlay: On" : "Overlay: Off"}</span>
+                <span className="hidden sm:inline">
+                  {showFloatingChat ? "Sembunyikan Overlay" : "Tampilkan Overlay"}
+                </span>
+              </Button>
+
+              <Button
+                variant="secondary"
+                size="icon"
+                onClick={handleToggleFullscreen}
+                aria-label={isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+              </Button>
+            </div>
+          </div>
+
+          {/* Media status summary below controls on desktop */}
+          {media && (
+            <div className="px-4 py-3 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
+              <div className="truncate">
+                Diputar: <span className="text-[var(--text-primary)] font-medium">{media.title ?? media.mediaId}</span>
+                {subtitle && (
+                  <span className="ml-2 text-[var(--accent)]">
+                    Subtitle: {subtitle.label}
+                  </span>
+                )}
+              </div>
+              <span>
+                Mode: {settings.controlMode === "democracy" ? "Demokrasi" : "Host saja"}
+              </span>
+            </div>
+          )}
+        </section>
+
+        {/* Right / Bottom Sidebar with Connected Tabs (R-58) */}
+        {!theaterMode && (
+          <aside className="flex flex-col border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-[380px] lg:min-h-0">
+            <ConnectedTabs
+              ariaLabel="Panel ruang menonton"
+              activeId={activeTab}
+              onChange={(id) => setActiveTab(id as "chat" | "participants" | "media")}
+              items={[
+                { id: "chat", label: "Obrolan" },
+                { id: "participants", label: "Peserta", badge: participants.length },
+                { id: "media", label: "Media" },
+              ]}
+            />
+
+            {/* CHAT TAB */}
+            {activeTab === "chat" && (
+              <div
+                role="tabpanel"
+                id="tabpanel-chat"
+                aria-labelledby="tab-chat"
+                className="flex-1 flex flex-col min-h-0"
+              >
+                <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-2.5 max-h-[420px] lg:max-h-none">
+                  {messages.length === 0 ? (
+                    <div className="text-center py-8 text-sm text-[var(--text-secondary)]">
+                      Belum ada pesan. Mulai obrolan dari kolom di bawah.
+                    </div>
+                  ) : (
+                    messages.map((msg) =>
+                      msg.isSystem ? (
+                        <div key={msg.id} className="text-xs text-[var(--text-secondary)] text-center py-1">
+                          {msg.text}
+                        </div>
+                      ) : (
+                        <div
+                          key={msg.id}
+                          className="rounded-lg border border-[var(--border)] bg-[var(--surface-card)] px-3 py-2 text-sm"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="font-semibold text-xs text-[var(--accent)]">
+                              {msg.senderName}
+                              {msg.senderId === selfId ? " (Anda)" : ""}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[var(--text-primary)] break-words leading-snug">
+                            {msg.text}
+                          </p>
+                        </div>
+                      )
+                    )
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleChatSubmit}
+                  className="p-3 border-t border-[var(--border)] bg-[var(--surface-card)] flex gap-2"
+                >
+                  <label htmlFor="chat-input" className="sr-only">
+                    Tulis pesan obrolan
+                  </label>
+                  <input
+                    id="chat-input"
+                    type="text"
+                    maxLength={500}
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Tulis pesan..."
+                    className="sr-input flex-1 px-3 text-sm min-w-0"
+                  />
+                  <Button type="submit" variant="primary" size="sm" disabled={!chatInput.trim()}>
+                    Kirim
+                  </Button>
+                </form>
+              </div>
+            )}
+
+            {/* PARTICIPANTS TAB */}
+            {activeTab === "participants" && (
+              <div
+                role="tabpanel"
+                id="tabpanel-participants"
+                aria-labelledby="tab-participants"
+                className="flex-1 overflow-y-auto p-4 space-y-5"
+              >
+                <ul className="space-y-2">
+                  {participants.map((p) => (
+                    <li
+                      key={p.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-card)] text-sm"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="h-7 w-7 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] font-semibold text-xs flex items-center justify-center shrink-0 uppercase"
+                        >
+                          {p.nickname.slice(0, 1)}
+                        </span>
+                        <span className="truncate font-medium">
+                          {p.nickname}
+                          {p.id === selfId ? " (Anda)" : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                        {p.isHost && (
+                          <span className="px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
+                            Host
+                          </span>
+                        )}
+                        {p.isBuffering && (
+                          <span className="px-2 py-0.5 rounded bg-[var(--status-warn-bg)] text-[var(--status-warn)]">
+                            Buffering
+                          </span>
+                        )}
+                        {media?.adapter === "local-file" && p.localMediaMismatch && (
+                          <span className="px-2 py-0.5 rounded bg-[var(--status-error-bg)] text-[var(--status-error)]">
+                            Durasi beda
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                {isHost && (
+                  <div className="pt-4 border-t border-[var(--border)] space-y-3">
+                    <h2 className="text-sm font-semibold">Pengaturan Host</h2>
+                    <ToggleSwitch
+                      id="setting-democracy"
+                      checked={settings.controlMode === "democracy"}
+                      onChange={(checked) =>
+                        sendSettings({ controlMode: checked ? "democracy" : "host-only" })
+                      }
+                      label="Mode Demokrasi"
+                      description="Izinkan semua peserta menekan putar, jeda, dan geser waktu."
+                    />
+                    <ToggleSwitch
+                      id="setting-wait-buffering"
+                      checked={settings.waitForBuffering}
+                      onChange={(checked) => sendSettings({ waitForBuffering: checked })}
+                      label="Tunggu peserta buffering"
+                      description="Tampilkan status tunggu saat ada koneksi yang lambat."
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* MEDIA & SUBTITLE TAB */}
+            {activeTab === "media" && (
+              <div
+                role="tabpanel"
+                id="tabpanel-media"
+                aria-labelledby="tab-media"
+                className="flex-1 overflow-y-auto p-4 space-y-5"
+              >
+                {mediaFeedback && (
+                  <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--accent-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+                    {mediaFeedback}
+                  </div>
+                )}
+                {mediaError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-xs text-[var(--status-error)]"
+                  >
+                    {mediaError}
+                  </div>
+                )}
+
+                <form onSubmit={handleLoadYouTube} className="space-y-2.5">
+                  <label htmlFor="youtube-url-input" className="block text-sm font-semibold">
+                    Tautan YouTube
+                  </label>
+                  <input
+                    id="youtube-url-input"
+                    type="text"
+                    value={youtubeUrl}
+                    onChange={(e) => setYoutubeUrl(e.target.value)}
+                    disabled={!canControl}
+                    placeholder="https://www.youtube.com/watch?v=..."
+                    className="sr-input w-full px-3 text-sm"
+                  />
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    className="w-full"
+                    disabled={!canControl}
+                  >
+                    Muat YouTube
+                  </Button>
+                </form>
+
+                <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                  <h2 className="text-sm font-semibold">File Video Lokal</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Video diputar langsung dari perangkat Anda dan tidak diunggah ke server.
+                    Disarankan MP4 atau WebM.
+                  </p>
+                  <label className="sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
+                    Pilih File Video Lokal
+                    <input
+                      type="file"
+                      accept="video/*,.mkv,.mp4,.webm,.mov"
+                      onChange={handleSelectLocalFile}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+
+                {isHost && (
+                  <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                    <h2 className="text-sm font-semibold">Sinkronisasi Subtitle</h2>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Pilih file .srt atau .vtt (maksimal 512 KB). File .srt dikonversi otomatis
+                      menjadi WebVTT lalu disiarkan ke peserta.
+                    </p>
+                    <label className="sr-focus flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-sm font-medium cursor-pointer transition-colors">
+                      Bagikan Subtitle (.srt / .vtt)
+                      <input
+                        type="file"
+                        accept=".srt,.vtt"
+                        onChange={handleSelectSubtitle}
+                        className="sr-only"
+                      />
+                    </label>
+                    {subtitle && (
+                      <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] pt-1">
+                        <span className="truncate">Aktif: {subtitle.label}</span>
+                        <button
+                          type="button"
+                          onClick={clearSubtitle}
+                          className="sr-focus text-[var(--status-error)] underline cursor-pointer shrink-0"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </aside>
+        )}
+      </main>
+
+      <ShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        roomId={roomId}
+        hasPin={settings.hasPin}
+      />
+    </div>
+  );
+}

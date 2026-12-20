@@ -1,0 +1,402 @@
+import { create } from "zustand";
+import {
+  safeParseServerMessage,
+  type ChatMessagePayload,
+  type ClientMessage,
+  type ControlMode,
+  type MediaDescriptor,
+  type Participant,
+  type PlaybackState,
+  type ReactionEmoji,
+  type RoomSettings,
+  type SubtitlePayload,
+} from "@syncroom/protocol";
+import {
+  ClockEstimator,
+  VersionGate,
+  evaluateDriftCorrection,
+  type DriftAction,
+} from "@syncroom/sync-engine";
+import type { FloatingReactionItem } from "@syncroom/ui";
+import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
+
+export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed";
+export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
+
+interface RoomStoreState {
+  status: ConnectionStatus;
+  roomId: string | null;
+  selfId: string | null;
+  nickname: string;
+  isHost: boolean;
+  errorMessage: string | null;
+  errorCode: string | null;
+
+  participants: Participant[];
+  messages: ChatMessagePayload[];
+  reactions: FloatingReactionItem[];
+
+  media: MediaDescriptor | null;
+  playback: PlaybackState;
+  settings: RoomSettings;
+  subtitle: SubtitlePayload | null;
+  version: number;
+
+  syncHealth: SyncHealth;
+  lastDriftMs: number;
+  rttMs: number;
+
+  connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
+  disconnect: () => void;
+  send: (msg: ClientMessage) => void;
+  sendControlPlay: (mediaTime: number) => void;
+  sendControlPause: (mediaTime: number) => void;
+  sendControlSeek: (mediaTime: number, isPlaying?: boolean) => void;
+  sendMedia: (media: MediaDescriptor) => void;
+  sendChat: (text: string) => void;
+  sendReaction: (emoji: ReactionEmoji) => void;
+  sendSettings: (settings: { controlMode?: ControlMode; waitForBuffering?: boolean }) => void;
+  sendSubtitle: (label: string, vttContent: string) => void;
+  clearSubtitle: () => void;
+  sendBuffering: (isBuffering: boolean, mediaTime: number) => void;
+  sendLocalMediaStatus: (ready: boolean, mismatch: boolean) => void;
+  evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
+  clearError: () => void;
+}
+
+const DEFAULT_PLAYBACK: PlaybackState = {
+  isPlaying: false,
+  anchorMediaTime: 0,
+  anchorServerTs: Date.now(),
+  playbackRate: 1.0,
+};
+
+const DEFAULT_SETTINGS: RoomSettings = {
+  controlMode: "host-only",
+  waitForBuffering: true,
+  hasPin: false,
+};
+
+// Module-scoped non-serializable networking & sync engine instances
+let activeWs: WebSocket | null = null;
+let pingTimer: number | null = null;
+let isSoftSyncing = false;
+const clockEstimator = new ClockEstimator(5);
+const versionGate = new VersionGate();
+
+function clearTimers(): void {
+  if (pingTimer !== null) {
+    window.clearInterval(pingTimer);
+    pingTimer = null;
+  }
+}
+
+function sendPingBurst(ws: WebSocket): void {
+  const sendOne = () => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "PING", clientTs: Date.now() }));
+    }
+  };
+  sendOne();
+  window.setTimeout(sendOne, 250);
+  window.setTimeout(sendOne, 500);
+}
+
+export const useRoomStore = create<RoomStoreState>((set, get) => ({
+  status: "idle",
+  roomId: null,
+  selfId: null,
+  nickname: "",
+  isHost: false,
+  errorMessage: null,
+  errorCode: null,
+
+  participants: [],
+  messages: [],
+  reactions: [],
+
+  media: null,
+  playback: DEFAULT_PLAYBACK,
+  settings: DEFAULT_SETTINGS,
+  subtitle: null,
+  version: 0,
+
+  syncHealth: "idle",
+  lastDriftMs: 0,
+  rttMs: 0,
+
+  connect: ({ roomId, nickname, pin }) => {
+    // Clean up any existing connection first
+    get().disconnect();
+
+    clockEstimator.reset();
+    versionGate.reset();
+    isSoftSyncing = false;
+
+    set({
+      status: "connecting",
+      roomId,
+      nickname,
+      errorMessage: null,
+      errorCode: null,
+      syncHealth: "idle",
+    });
+
+    const ws = new WebSocket(getWsUrl());
+    activeWs = ws;
+
+    ws.onopen = () => {
+      if (activeWs !== ws) return;
+      const hostToken = loadHostToken(roomId);
+      const joinMsg: ClientMessage = {
+        type: "JOIN_ROOM",
+        roomId,
+        nickname,
+        ...(pin ? { pin } : {}),
+        ...(hostToken ? { hostToken } : {}),
+      };
+      ws.send(JSON.stringify(joinMsg));
+    };
+
+    ws.onmessage = (event) => {
+      if (activeWs !== ws) return;
+      const raw = typeof event.data === "string" ? event.data : "";
+      const parsed = safeParseServerMessage(raw);
+      if (!parsed.ok) return;
+
+      const msg = parsed.data;
+      switch (msg.type) {
+        case "ROOM_JOINED": {
+          if (msg.hostToken) {
+            saveHostToken(msg.roomId, msg.hostToken);
+          }
+          versionGate.reset();
+          versionGate.accept(msg.state.version);
+
+          set({
+            status: "connected",
+            roomId: msg.roomId,
+            selfId: msg.selfId,
+            isHost: msg.isHost,
+            participants: msg.participants,
+            messages: msg.recentMessages,
+            media: msg.state.media,
+            playback: msg.state.playback,
+            settings: msg.state.settings,
+            subtitle: msg.state.subtitle,
+            version: msg.state.version,
+            syncHealth: "synced",
+            errorMessage: null,
+            errorCode: null,
+          });
+
+          sendPingBurst(ws);
+          clearTimers();
+          pingTimer = window.setInterval(() => sendPingBurst(ws), 60_000);
+          break;
+        }
+
+        case "PONG": {
+          clockEstimator.recordSample(msg.clientTs, msg.serverTs, Date.now());
+          set({ rttMs: Math.round(clockEstimator.getRttMs()) });
+          break;
+        }
+
+        case "SYNC_STATE": {
+          if (!versionGate.accept(msg.version)) return;
+          set({
+            version: msg.version,
+            media: msg.media,
+            playback: msg.playback,
+            settings: msg.settings,
+            subtitle: msg.subtitle,
+          });
+          break;
+        }
+
+        case "PARTICIPANTS_UPDATED": {
+          const selfId = get().selfId;
+          const selfParticipant = msg.participants.find((p) => p.id === selfId);
+          set({
+            participants: msg.participants,
+            isHost: selfParticipant ? selfParticipant.isHost : get().isHost,
+          });
+          break;
+        }
+
+        case "CHAT_MESSAGE": {
+          set((state) => ({
+            messages: [...state.messages.slice(-149), msg.message],
+          }));
+          break;
+        }
+
+        case "REACTION_BROADCAST": {
+          const item: FloatingReactionItem = {
+            id: msg.id,
+            emoji: msg.emoji,
+            senderName: msg.senderName,
+            offsetRightPct: 6 + Math.floor(Math.random() * 48),
+          };
+          set((state) => ({
+            reactions: [...state.reactions.slice(-15), item],
+          }));
+          window.setTimeout(() => {
+            set((state) => ({
+              reactions: state.reactions.filter((r) => r.id !== item.id),
+            }));
+          }, 2700);
+          break;
+        }
+
+        case "ERROR": {
+          const isFatalJoinError =
+            msg.code === "ROOM_NOT_FOUND" ||
+            msg.code === "INVALID_PIN" ||
+            msg.code === "PIN_REQUIRED" ||
+            msg.code === "ROOM_FULL";
+
+          set({
+            status: isFatalJoinError ? "error" : get().status,
+            errorCode: msg.code,
+            errorMessage: msg.message,
+          });
+          break;
+        }
+      }
+    };
+
+    ws.onerror = () => {
+      if (activeWs !== ws) return;
+      set({
+        status: "error",
+        errorMessage: "Koneksi ke server SyncRoom terganggu. Pastikan server berjalan lalu muat ulang.",
+      });
+    };
+
+    ws.onclose = () => {
+      if (activeWs !== ws) return;
+      clearTimers();
+      if (get().status === "connected") {
+        set({
+          status: "closed",
+          syncHealth: "idle",
+          errorMessage: "Koneksi WebSocket terputus dari server.",
+        });
+      }
+    };
+  },
+
+  disconnect: () => {
+    clearTimers();
+    if (activeWs) {
+      const prev = activeWs;
+      activeWs = null;
+      prev.onclose = null;
+      prev.onmessage = null;
+      prev.onerror = null;
+      prev.close();
+    }
+    set({
+      status: "idle",
+      roomId: null,
+      selfId: null,
+      isHost: false,
+      participants: [],
+      messages: [],
+      reactions: [],
+      media: null,
+      playback: DEFAULT_PLAYBACK,
+      settings: DEFAULT_SETTINGS,
+      subtitle: null,
+      version: 0,
+      syncHealth: "idle",
+      lastDriftMs: 0,
+    });
+  },
+
+  send: (msg) => {
+    if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+      activeWs.send(JSON.stringify(msg));
+    }
+  },
+
+  sendControlPlay: (mediaTime) => {
+    get().send({ type: "CONTROL_PLAY", mediaTime: Math.max(0, mediaTime) });
+  },
+
+  sendControlPause: (mediaTime) => {
+    get().send({ type: "CONTROL_PAUSE", mediaTime: Math.max(0, mediaTime) });
+  },
+
+  sendControlSeek: (mediaTime, isPlaying) => {
+    get().send({
+      type: "CONTROL_SEEK",
+      mediaTime: Math.max(0, mediaTime),
+      ...(isPlaying !== undefined ? { isPlaying } : {}),
+    });
+  },
+
+  sendMedia: (media) => {
+    get().send({ type: "SET_MEDIA", media });
+  },
+
+  sendChat: (text) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    get().send({ type: "CHAT_SEND", text: trimmed });
+  },
+
+  sendReaction: (emoji) => {
+    get().send({ type: "REACTION_SEND", emoji });
+  },
+
+  sendSettings: (settings) => {
+    get().send({ type: "UPDATE_SETTINGS", ...settings });
+  },
+
+  sendSubtitle: (label, vttContent) => {
+    get().send({ type: "SUBTITLE_SHARE", label, vttContent });
+  },
+
+  clearSubtitle: () => {
+    get().send({ type: "SUBTITLE_CLEAR" });
+  },
+
+  sendBuffering: (isBuffering, mediaTime) => {
+    get().send({ type: "BUFFERING_STATUS", isBuffering, mediaTime: Math.max(0, mediaTime) });
+  },
+
+  sendLocalMediaStatus: (ready, mismatch) => {
+    get().send({ type: "LOCAL_MEDIA_STATUS", ready, mismatch });
+  },
+
+  evaluateDrift: (localTimeSec, durationSec) => {
+    const { playback } = get();
+    const serverNowMs = clockEstimator.getServerNow(Date.now());
+    const action = evaluateDriftCorrection({
+      anchor: playback,
+      localTimeSec,
+      serverNowMs,
+      durationSec: durationSec > 0 ? durationSec : undefined,
+      isCurrentlySoftSyncing: isSoftSyncing,
+    });
+
+    isSoftSyncing = action.kind === "soft-sync";
+    const health: SyncHealth =
+      action.kind === "hard-seek"
+        ? "hard-seek"
+        : action.kind === "soft-sync"
+          ? "soft-sync"
+          : "synced";
+
+    set({
+      syncHealth: health,
+      lastDriftMs: Math.round(action.driftMs),
+    });
+
+    return action;
+  },
+
+  clearError: () => set({ errorMessage: null, errorCode: null }),
+}));

@@ -1,0 +1,19 @@
+FROM rust:1.85-alpine AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /app
+
+COPY Cargo.toml ./
+COPY crates/syncroom-protocol ./crates/syncroom-protocol
+COPY crates/syncroom-sync-engine ./crates/syncroom-sync-engine
+COPY crates/syncroom-server ./crates/syncroom-server
+COPY crates/syncroom-desktop ./crates/syncroom-desktop
+COPY crates/syncroom-web ./crates/syncroom-web
+
+RUN cargo build --release -p syncroom-server
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates
+COPY --from=builder /app/target/release/syncroom-server /usr/local/bin/syncroom-server
+ENV PORT=3001
+EXPOSE 3001
+CMD ["syncroom-server"]
