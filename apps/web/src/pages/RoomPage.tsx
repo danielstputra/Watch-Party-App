@@ -39,6 +39,7 @@ import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
 import { isScreenShareSupported } from "../lib/screen-share.js";
 import { setAppOrientation } from "../lib/orientation.js";
+import { setNativePipEnabled } from "../lib/pip.js";
 
 export interface RoomPageProps {
   roomId: string;
@@ -452,12 +453,19 @@ export function RoomPage({
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, [isLandscapeLocked]);
 
-  // Unlock orientation when leaving the room
+  // Unlock orientation & disable auto-PiP when leaving the room
   useEffect(() => {
     return () => {
       void setAppOrientation("auto");
+      void setNativePipEnabled(false);
     };
   }, []);
+
+  // Automatically enable Android PiP when watching video or screen share
+  useEffect(() => {
+    const shouldEnable = status === "connected" && Boolean(media || isScreenActive);
+    void setNativePipEnabled(shouldEnable);
+  }, [status, media, isScreenActive]);
 
   // Mount or switch MediaAdapter when room media changes
   useEffect(() => {

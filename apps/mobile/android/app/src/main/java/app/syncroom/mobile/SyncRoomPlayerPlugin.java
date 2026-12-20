@@ -231,6 +231,13 @@ public class SyncRoomPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setPipEnabled(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        MainActivity.setPipEnabled(enabled, getActivity());
+        call.resolve(new JSObject().put("enabled", enabled));
+    }
+
+    @PluginMethod
     public void setOrientation(PluginCall call) {
         Activity activity = getActivity();
         if (activity == null) {
