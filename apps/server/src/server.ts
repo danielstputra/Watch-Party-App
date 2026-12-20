@@ -265,6 +265,7 @@ export async function createServer(config: ServerConfig = {}) {
           recentMessages: activeRoom.recentMessages,
           screenSharerId: activeRoom.screenSharerId,
           screenSharerName: activeRoom.screenSharerName,
+          playlist: activeRoom.playlist,
         });
 
         const latestMsg = activeRoom.recentMessages[activeRoom.recentMessages.length - 1];
@@ -627,6 +628,80 @@ export async function createServer(config: ServerConfig = {}) {
               });
             }
           }
+          break;
+        }
+
+        case "PLAYLIST_ADD": {
+          if (!roomManager.canControlPlayback(activeRoom, activeClient)) {
+            sendJson(ws, {
+              type: "ERROR",
+              code: "NOT_AUTHORIZED",
+              message: "Hanya host yang dapat menambahkan video ke playlist di mode ini.",
+            });
+            return;
+          }
+          const added = roomManager.addPlaylistItem(activeRoom, msg.media, activeClient);
+          if (!added) {
+            sendJson(ws, {
+              type: "ERROR",
+              code: "INVALID_PAYLOAD",
+              message: "Playlist penuh (maksimal 50 video).",
+            });
+            return;
+          }
+          roomManager.broadcastPlaylist(activeRoom);
+          break;
+        }
+
+        case "PLAYLIST_REMOVE": {
+          if (!roomManager.canControlPlayback(activeRoom, activeClient)) {
+            sendJson(ws, {
+              type: "ERROR",
+              code: "NOT_AUTHORIZED",
+              message: "Hanya host yang dapat menghapus video dari playlist di mode ini.",
+            });
+            return;
+          }
+          if (roomManager.removePlaylistItem(activeRoom, msg.itemId)) {
+            roomManager.broadcastPlaylist(activeRoom);
+          }
+          break;
+        }
+
+        case "PLAYLIST_PLAY_ITEM":
+        case "PLAYLIST_NEXT": {
+          if (!roomManager.canControlPlayback(activeRoom, activeClient)) {
+            sendJson(ws, {
+              type: "ERROR",
+              code: "NOT_AUTHORIZED",
+              message: "Hanya host yang dapat memutar video berikutnya di mode ini.",
+            });
+            return;
+          }
+          const nextItem = roomManager.takePlaylistItem(
+            activeRoom,
+            msg.type === "PLAYLIST_PLAY_ITEM" ? msg.itemId : undefined
+          );
+          if (!nextItem) break;
+          activeRoom.media = nextItem.media;
+          activeRoom.subtitle = null;
+          activeRoom.playback = {
+            isPlaying: true,
+            anchorMediaTime: 0,
+            anchorServerTs: Date.now(),
+            playbackRate: 1.0,
+          };
+          activeRoom.version += 1;
+          roomManager.broadcastPlaylist(activeRoom);
+          roomManager.broadcastSyncState(activeRoom, activeClient);
+          const sysMsg = roomManager.pushSystemMessage(
+            activeRoom,
+            `Memutar dari playlist: ${nextItem.media.title ?? nextItem.media.mediaId}`
+          );
+          roomManager.broadcast(activeRoom, {
+            type: "CHAT_MESSAGE",
+            message: sysMsg,
+          });
           break;
         }
 

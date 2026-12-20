@@ -169,6 +169,7 @@ export function RoomPage({
     playback,
     settings,
     subtitle,
+    playlist,
     syncHealth,
     lastDriftMs,
     rttMs,
@@ -192,6 +193,10 @@ export function RoomPage({
     sendControlPause,
     sendControlSeek,
     sendMedia,
+    addToPlaylist,
+    removeFromPlaylist,
+    playPlaylistItem,
+    playNextFromPlaylist,
     sendChat,
     sendTyping,
     setChatTabOpen,
@@ -573,6 +578,14 @@ export function RoomPage({
         return;
       }
 
+      if (event.type === "ended") {
+        const state = useRoomStore.getState();
+        if (state.isHost && state.playlist.length > 0) {
+          state.playNextFromPlaylist();
+        }
+        return;
+      }
+
       if (event.type === "buffering") {
         sendBuffering(true, event.currentTime);
       } else if (event.type === "playing") {
@@ -713,55 +726,83 @@ export function RoomPage({
     });
   };
 
-  const handleLoadYouTube = (e: React.FormEvent) => {
-    e.preventDefault();
-    setMediaError(null);
-    setMediaFeedback(null);
-
-    const rawUrl = youtubeUrl.trim();
+  const parseMediaFromUrl = (rawUrl: string) => {
     const ytId = extractYouTubeVideoId(rawUrl);
     if (ytId) {
-      sendMedia({
-        adapter: "youtube",
-        mediaId: ytId,
-        title: `YouTube (${ytId})`,
-        durationSec: 0,
-      });
-      setYoutubeUrl("");
-      setMediaFeedback("Video YouTube dimuat untuk seluruh peserta.");
-      return;
+      return {
+        media: {
+          adapter: "youtube" as const,
+          mediaId: ytId,
+          title: `YouTube (${ytId})`,
+          durationSec: 0,
+        },
+        label: "Video YouTube",
+      };
     }
 
     const vimeoId = extractVimeoVideoId(rawUrl);
     if (vimeoId) {
-      sendMedia({
-        adapter: "vimeo",
-        mediaId: vimeoId,
-        title: `Vimeo (${vimeoId})`,
-        durationSec: 0,
-      });
-      setYoutubeUrl("");
-      setMediaFeedback("Video Vimeo dimuat untuk seluruh peserta.");
-      return;
+      return {
+        media: {
+          adapter: "vimeo" as const,
+          mediaId: vimeoId,
+          title: `Vimeo (${vimeoId})`,
+          durationSec: 0,
+        },
+        label: "Video Vimeo",
+      };
     }
 
     if (isDirectVideoUrl(rawUrl)) {
       const label = isHlsUrl(rawUrl) ? "Stream HLS" : "Video URL";
       const filePart = rawUrl.split("/").pop()?.split("?")[0] ?? label;
-      sendMedia({
-        adapter: "direct-url",
-        mediaId: rawUrl,
-        title: filePart.slice(0, 80) || label,
-        durationSec: 0,
-      });
-      setYoutubeUrl("");
-      setMediaFeedback(`${label} dimuat untuk seluruh peserta.`);
+      return {
+        media: {
+          adapter: "direct-url" as const,
+          mediaId: rawUrl,
+          title: filePart.slice(0, 80) || label,
+          durationSec: 0,
+        },
+        label,
+      };
+    }
+
+    return null;
+  };
+
+  const handleLoadYouTube = (e: React.FormEvent) => {
+    e.preventDefault();
+    setMediaError(null);
+    setMediaFeedback(null);
+
+    const parsed = parseMediaFromUrl(youtubeUrl.trim());
+    if (!parsed) {
+      setMediaError(
+        "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
+      );
       return;
     }
 
-    setMediaError(
-      "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
-    );
+    sendMedia(parsed.media);
+    setYoutubeUrl("");
+    setMediaFeedback(`${parsed.label} dimuat untuk seluruh peserta.`);
+  };
+
+  const handleAddToPlaylist = () => {
+    setMediaError(null);
+    setMediaFeedback(null);
+
+    const parsed = parseMediaFromUrl(youtubeUrl.trim());
+    if (!parsed) {
+      setMediaError(
+        "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
+      );
+      return;
+    }
+
+    addToPlaylist(parsed.media);
+    setYoutubeUrl("");
+    setMediaFeedback(`${parsed.label} ditambahkan ke playlist.`);
   };
 
   const handleSelectLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2236,16 +2277,91 @@ export function RoomPage({
                     placeholder="https://... (YouTube, Vimeo, MP4, atau HLS)"
                     className="sr-input w-full px-3 text-sm"
                   />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    className="w-full"
-                    disabled={!canControl}
-                  >
-                    Muat Video
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      className="flex-1"
+                      disabled={!canControl}
+                    >
+                      Muat Video
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={!canControl || !youtubeUrl.trim()}
+                      onClick={handleAddToPlaylist}
+                    >
+                      + Playlist
+                    </Button>
+                  </div>
                 </form>
+
+                {/* Synced Room Playlist (auto-plays next video when current finishes) */}
+                <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">
+                      Playlist Antrian ({playlist.length})
+                    </h2>
+                    {canControl && playlist.length > 0 && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={playNextFromPlaylist}
+                      >
+                        Berikutnya
+                      </Button>
+                    )}
+                  </div>
+                  {playlist.length === 0 ? (
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Belum ada antrian video. Tempel tautan di atas lalu tekan{" "}
+                      <span className="font-medium text-[var(--text-primary)]">+ Playlist</span>{" "}
+                      agar video berikutnya terputar otomatis saat video selesai.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {playlist.map((item, idx) => (
+                        <li
+                          key={item.id}
+                          className="rounded-lg border border-[var(--border)] bg-[var(--surface-card)] px-2.5 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium truncate text-[var(--text-primary)]">
+                              {idx + 1}. {item.media.title ?? item.media.mediaId}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                              {item.media.adapter} · oleh {item.addedBy}
+                            </p>
+                          </div>
+                          {canControl && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => playPlaylistItem(item.id)}
+                                aria-label={`Putar ${item.media.title ?? item.media.mediaId}`}
+                                className="sr-focus min-h-8 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-[11px] font-medium cursor-pointer"
+                              >
+                                Putar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeFromPlaylist(item.id)}
+                                aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
+                                className="sr-focus min-h-8 min-w-8 rounded border border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)] text-xs font-semibold cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
                 <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
                   <h2 className="text-sm font-semibold">Bagikan Layar (WebRTC P2P)</h2>

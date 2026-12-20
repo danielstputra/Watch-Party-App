@@ -27,6 +27,14 @@ export const MediaDescriptorSchema = z.object({
 });
 export type MediaDescriptor = z.infer<typeof MediaDescriptorSchema>;
 
+export const PlaylistItemSchema = z.object({
+  id: z.string().min(1).max(64),
+  media: MediaDescriptorSchema,
+  addedBy: z.string().min(1).max(MAX_NICKNAME_LENGTH),
+  addedAt: z.number().int().nonnegative(),
+});
+export type PlaylistItem = z.infer<typeof PlaylistItemSchema>;
+
 export const PlaybackStateSchema = z.object({
   isPlaying: z.boolean(),
   anchorMediaTime: z.number().nonnegative().finite(),
@@ -212,6 +220,21 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("TYPING_STATE"),
     isTyping: z.boolean(),
   }),
+  z.object({
+    type: z.literal("PLAYLIST_ADD"),
+    media: MediaDescriptorSchema,
+  }),
+  z.object({
+    type: z.literal("PLAYLIST_REMOVE"),
+    itemId: z.string().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal("PLAYLIST_PLAY_ITEM"),
+    itemId: z.string().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal("PLAYLIST_NEXT"),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -245,6 +268,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     recentMessages: z.array(ChatMessagePayloadSchema),
     screenSharerId: z.string().nullable().optional(),
     screenSharerName: z.string().nullable().optional(),
+    playlist: z.array(PlaylistItemSchema).optional(),
   }),
   z.object({
     type: z.literal("PONG"),
@@ -313,6 +337,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     isTyping: z.boolean(),
   }),
   z.object({
+    type: z.literal("PLAYLIST_UPDATED"),
+    playlist: z.array(PlaylistItemSchema),
+  }),
+  z.object({
     type: z.literal("ERROR"),
     code: ErrorCodeSchema,
     message: z.string(),
@@ -349,7 +377,7 @@ export const RoomInfoResponseSchema = z.object({
 });
 export type RoomInfoResponse = z.infer<typeof RoomInfoResponseSchema>;
 
-export const APP_VERSION = "1.0.20";
+export const APP_VERSION = "1.0.21";
 export const DEFAULT_GITHUB_REPO = "danielstputra/Watch-Party-App";
 
 export const ReleaseInfoResponseSchema = z.object({

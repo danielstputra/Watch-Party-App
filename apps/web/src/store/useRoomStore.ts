@@ -7,6 +7,7 @@ import {
   type MediaDescriptor,
   type Participant,
   type PlaybackState,
+  type PlaylistItem,
   type ReactionEmoji,
   type RoomSettings,
   type SubtitlePayload,
@@ -58,6 +59,7 @@ interface RoomStoreState {
   playback: PlaybackState;
   settings: RoomSettings;
   subtitle: SubtitlePayload | null;
+  playlist: PlaylistItem[];
   version: number;
 
   syncHealth: SyncHealth;
@@ -88,6 +90,10 @@ interface RoomStoreState {
   sendControlPause: (mediaTime: number) => void;
   sendControlSeek: (mediaTime: number, isPlaying?: boolean) => void;
   sendMedia: (media: MediaDescriptor) => void;
+  addToPlaylist: (media: MediaDescriptor) => void;
+  removeFromPlaylist: (itemId: string) => void;
+  playPlaylistItem: (itemId: string) => void;
+  playNextFromPlaylist: () => void;
   sendChat: (text: string) => void;
   sendTyping: (isTyping: boolean) => void;
   setChatTabOpen: (isOpen: boolean) => void;
@@ -208,6 +214,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   playback: DEFAULT_PLAYBACK,
   settings: DEFAULT_SETTINGS,
   subtitle: null,
+  playlist: [],
   version: 0,
 
   syncHealth: "idle",
@@ -325,6 +332,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
             selfId: msg.selfId,
             isHost: msg.isHost,
             participants: msg.participants,
+            playlist: msg.playlist ?? [],
             messages: msg.recentMessages,
             media: msg.state.media,
             playback: msg.state.playback,
@@ -433,6 +441,11 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
                   : state.unreadChatCount,
             };
           });
+          break;
+        }
+
+        case "PLAYLIST_UPDATED": {
+          set({ playlist: msg.playlist });
           break;
         }
 
@@ -649,6 +662,22 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
 
   sendMedia: (media) => {
     get().send({ type: "SET_MEDIA", media });
+  },
+
+  addToPlaylist: (media) => {
+    get().send({ type: "PLAYLIST_ADD", media });
+  },
+
+  removeFromPlaylist: (itemId) => {
+    get().send({ type: "PLAYLIST_REMOVE", itemId });
+  },
+
+  playPlaylistItem: (itemId) => {
+    get().send({ type: "PLAYLIST_PLAY_ITEM", itemId });
+  },
+
+  playNextFromPlaylist: () => {
+    get().send({ type: "PLAYLIST_NEXT" });
   },
 
   sendChat: (text) => {

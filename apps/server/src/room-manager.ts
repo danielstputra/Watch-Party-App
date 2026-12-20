@@ -6,6 +6,7 @@ import type {
   MediaDescriptor,
   Participant,
   PlaybackState,
+  PlaylistItem,
   RoomSettings,
   ServerMessage,
   SubtitlePayload,
@@ -16,6 +17,7 @@ export const EMPTY_ROOM_GRACE_MS = 5 * 60 * 1000; // 5 minutes
 export const HOST_DISCONNECT_GRACE_MS = 60 * 1000; // 60 seconds
 export const MAX_RECENT_MESSAGES = 50;
 export const MAX_PARTICIPANTS_PER_ROOM = 32;
+export const MAX_PLAYLIST_ITEMS = 50;
 
 export interface ConnectedClient {
   id: string;
@@ -43,6 +45,7 @@ export interface Room {
   playback: PlaybackState;
   settings: RoomSettings;
   subtitle: SubtitlePayload | null;
+  playlist: PlaylistItem[];
   clients: Map<string, ConnectedClient>;
   recentMessages: ChatMessagePayload[];
   cleanupTimer: ReturnType<typeof setTimeout> | null;
@@ -124,6 +127,7 @@ export class RoomManager {
         hasPin: pinHash !== null,
       },
       subtitle: null,
+      playlist: [],
       clients: new Map(),
       recentMessages: [],
       cleanupTimer: null,
@@ -422,6 +426,53 @@ export class RoomManager {
       if (excludeClientId && client.id === excludeClientId) continue;
       client.send(message);
     }
+  }
+
+  broadcastPlaylist(room: Room): void {
+    this.broadcast(room, {
+      type: "PLAYLIST_UPDATED",
+      playlist: room.playlist,
+    });
+  }
+
+  pushSystemMessage(room: Room, text: string): ChatMessagePayload {
+    const sysMsg: ChatMessagePayload = {
+      id: nanoid(10),
+      senderId: "system",
+      senderName: "Sistem",
+      text,
+      timestamp: Date.now(),
+      isSystem: true,
+    };
+    this.appendMessage(room, sysMsg);
+    return sysMsg;
+  }
+
+  addPlaylistItem(room: Room, media: MediaDescriptor, actor: ConnectedClient): PlaylistItem | null {
+    if (room.playlist.length >= MAX_PLAYLIST_ITEMS) return null;
+    const item: PlaylistItem = {
+      id: nanoid(10),
+      media,
+      addedBy: actor.nickname,
+      addedAt: Date.now(),
+    };
+    room.playlist.push(item);
+    return item;
+  }
+
+  removePlaylistItem(room: Room, itemId: string): boolean {
+    const idx = room.playlist.findIndex((i) => i.id === itemId);
+    if (idx === -1) return false;
+    room.playlist.splice(idx, 1);
+    return true;
+  }
+
+  takePlaylistItem(room: Room, itemId?: string): PlaylistItem | null {
+    if (room.playlist.length === 0) return null;
+    const idx = itemId ? room.playlist.findIndex((i) => i.id === itemId) : 0;
+    if (idx === -1) return null;
+    const [item] = room.playlist.splice(idx, 1);
+    return item ?? null;
   }
 
   broadcastSyncState(room: Room, actor?: ConnectedClient): void {
