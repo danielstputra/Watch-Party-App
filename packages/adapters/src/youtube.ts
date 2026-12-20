@@ -186,6 +186,7 @@ export class YouTubeAdapter implements MediaAdapter {
           playerVars: {
             autoplay: 0,
             controls: 1,
+            fs: 0,
             rel: 0,
             modestbranding: 1,
             playsinline: 1,

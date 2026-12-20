@@ -1258,7 +1258,21 @@ export function RoomPage({
                 : "sticky top-0 lg:relative aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0"
             } z-20 w-full bg-black overflow-hidden border-b border-[var(--border-subtle)] lg:border-b-0`}
           >
-            <div ref={playerContainerRef} className={`w-full h-full ${isScreenActive ? "hidden" : ""}`} />
+            <div
+              ref={playerContainerRef}
+              className={`w-full h-full ${isScreenActive ? "hidden" : ""} ${
+                !canControl ? "pointer-events-none" : ""
+              }`}
+            />
+
+            {/* Host-only shield: prevents participants from clicking YouTube/video controls directly */}
+            {!canControl && !isScreenActive && media && (
+              <div
+                className="absolute inset-0 z-10 cursor-default"
+                title="Kontrol pemutaran dikelola oleh host"
+                aria-hidden="true"
+              />
+            )}
 
             {/* Live P2P WebRTC Screen Share Layer */}
             {isScreenActive && (
