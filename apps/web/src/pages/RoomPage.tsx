@@ -2407,7 +2407,7 @@ export function RoomPage({
                       type="button"
                       variant="secondary"
                       size="sm"
-                      disabled={!canControl || !youtubeUrl.trim()}
+                      disabled={!canControl}
                       onClick={handleAddToPlaylist}
                     >
                       + Playlist
