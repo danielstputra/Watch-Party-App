@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { applyTheme, loadTheme, type ThemeMode } from "./lib/api.js";
 import { UpdateModal } from "./components/UpdateModal.js";
+import { PullToRefresh } from "./components/PullToRefresh.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { RoomPage } from "./pages/RoomPage.js";
 
@@ -50,6 +51,7 @@ export function App() {
   if (route.roomId) {
     return (
       <>
+        <PullToRefresh />
         <RoomPage
           roomId={route.roomId}
           initialNickname={route.nickname}
@@ -65,6 +67,7 @@ export function App() {
 
   return (
     <>
+      <PullToRefresh />
       <LandingPage
         theme={theme}
         onToggleTheme={handleToggleTheme}

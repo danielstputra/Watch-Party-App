@@ -2035,6 +2035,7 @@ export function RoomPage({
             {showCamOverlay && (localCamStream || Object.keys(remoteCamStreams).length > 0) && (
               <div
                 ref={camOverlayRef}
+                data-no-ptr="true"
                 onPointerDown={handleCamPointerDown}
                 onPointerMove={handleCamPointerMove}
                 onPointerUp={handleCamPointerUp}
