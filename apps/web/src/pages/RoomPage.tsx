@@ -297,7 +297,56 @@ export function RoomPage({
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
   const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const hudHideTimerRef = useRef<number | null>(null);
+  const hudHoveredRef = useRef(false);
   const fullscreenChatEndRef = useRef<HTMLDivElement>(null);
+
+  const clearHudHideTimer = () => {
+    if (hudHideTimerRef.current !== null) {
+      window.clearTimeout(hudHideTimerRef.current);
+      hudHideTimerRef.current = null;
+    }
+  };
+
+  const scheduleHudHide = () => {
+    clearHudHideTimer();
+    if (hudHoveredRef.current) return;
+    hudHideTimerRef.current = window.setTimeout(() => {
+      if (!hudHoveredRef.current) {
+        setHudVisible(false);
+      }
+    }, 3000);
+  };
+
+  const revealHud = () => {
+    setHudVisible(true);
+    scheduleHudHide();
+  };
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      clearHudHideTimer();
+      setHudVisible(true);
+      return;
+    }
+    if (fullscreenChatOpen) {
+      clearHudHideTimer();
+      setHudVisible(true);
+      return;
+    }
+    setHudVisible(true);
+    scheduleHudHide();
+    return () => clearHudHideTimer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullscreen, fullscreenChatOpen]);
+
+  useEffect(() => {
+    if (isFullscreen && unreadChatCount > 0) {
+      revealHud();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unreadChatCount, isFullscreen]);
 
   const canControl = isHost || settings.controlMode === "democracy";
   const isSelfSharing = Boolean(screenSharerId && screenSharerId === selfId);
@@ -1458,6 +1507,8 @@ export function RoomPage({
 
           <div
             ref={videoStageRef}
+            onPointerMove={isFullscreen ? revealHud : undefined}
+            onPointerDown={isFullscreen ? revealHud : undefined}
             className={`${
               theaterMode
                 ? "relative flex-1 min-h-0"
@@ -1499,15 +1550,35 @@ export function RoomPage({
               </div>
             )}
 
-            {/* Unified Top Stage HUD (respects Android status bar & aligns badge with Exit button) */}
+            {/* Unified Top Stage HUD (auto-fades in fullscreen; tap/hover reveals smoothly) */}
             {(isScreenActive || isFullscreen) && (
               <div
+                onMouseEnter={() => {
+                  if (!isFullscreen) return;
+                  hudHoveredRef.current = true;
+                  clearHudHideTimer();
+                  setHudVisible(true);
+                }}
+                onMouseLeave={() => {
+                  if (!isFullscreen) return;
+                  hudHoveredRef.current = false;
+                  if (!fullscreenChatOpen) scheduleHudHide();
+                }}
+                onPointerDown={() => {
+                  if (isFullscreen) revealHud();
+                }}
                 style={
                   isFullscreen
                     ? { paddingTop: "calc(max(env(safe-area-inset-top, 0px), 28px) + 12px)" }
                     : { paddingTop: "12px" }
                 }
-                className="absolute inset-x-0 top-0 z-30 px-3 pb-2 flex items-center justify-between gap-2 pointer-events-none"
+                className={`absolute inset-x-0 top-0 z-30 px-3 pb-2 flex items-center justify-between gap-2 transition-opacity duration-500 ease-out ${
+                  isFullscreen
+                    ? hudVisible || fullscreenChatOpen
+                      ? "opacity-100 pointer-events-auto"
+                      : "opacity-0 pointer-events-auto"
+                    : "opacity-100 pointer-events-none"
+                }`}
               >
                 {isScreenActive ? (
                   <div className="pointer-events-auto max-w-[65%] truncate px-3 py-1.5 rounded-[8px] bg-[var(--overlay-bg)] text-xs font-medium text-[#F3F4F6] border border-[var(--border-subtle)] shadow-sm">
