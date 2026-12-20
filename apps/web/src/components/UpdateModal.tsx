@@ -30,8 +30,8 @@ function getNativeApkUpdater() {
 }
 
 /**
- * Checks /api/version on mount and every 5 minutes.
- * Shows a changelog popup when a newer release tag is published on GitHub.
+ * Checks /api/version on mount and every 5 minutes — ONLY inside the native Android APK.
+ * Web users always receive the latest version on reload, so no update popup is shown on web.
  */
 export function UpdateModal() {
   const [release, setRelease] = useState<ReleaseInfoResponse | null>(null);
@@ -40,6 +40,7 @@ export function UpdateModal() {
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!getNativeApkUpdater()) return;
     let cancelled = false;
 
     const check = async () => {
@@ -120,12 +121,12 @@ export function UpdateModal() {
     window.location.replace(url.toString());
   };
 
-  if (!release) return null;
+  if (!release || !getNativeApkUpdater()) return null;
 
-  const isAndroidApp = Boolean(getNativeApkUpdater());
+  const isAndroidApp = true;
   const changelogLines = release.changelog
     .split(/\r?\n/)
-    .map((line) => line.replace(/^[-*]\s*/, "").trim())
+    .map((line) => line.replace(/^[-*]\s*/, "").replace(/\*\*/g, "").trim())
     .filter(Boolean);
 
   return (
