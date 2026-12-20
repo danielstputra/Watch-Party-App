@@ -43,6 +43,8 @@ export const ParticipantSchema = z.object({
   joinedAt: z.number().int().nonnegative(),
   localMediaMismatch: z.boolean().default(false),
   localMediaReady: z.boolean().default(false),
+  inVoice: z.boolean().default(false),
+  isMuted: z.boolean().default(true),
 });
 export type Participant = z.infer<typeof ParticipantSchema>;
 
@@ -186,6 +188,16 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("END_ROOM"),
   }),
+  z.object({
+    type: z.literal("VOICE_STATE"),
+    inVoice: z.boolean(),
+    isMuted: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("VOICE_SIGNAL"),
+    targetId: z.string().min(1).max(64),
+    signal: RtcSignalPayloadSchema,
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -267,6 +279,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("ROOM_ENDED"),
     hostName: z.string(),
     reason: z.string(),
+  }),
+  z.object({
+    type: z.literal("VOICE_SIGNAL"),
+    fromId: z.string(),
+    fromName: z.string(),
+    signal: RtcSignalPayloadSchema,
   }),
   z.object({
     type: z.literal("ERROR"),

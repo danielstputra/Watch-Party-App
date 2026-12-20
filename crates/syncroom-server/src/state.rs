@@ -67,6 +67,8 @@ impl ConnectedClient {
             joined_at: self.joined_at,
             local_media_mismatch: self.local_media_mismatch,
             local_media_ready: self.local_media_ready,
+            in_voice: false,
+            is_muted: true,
         }
     }
 

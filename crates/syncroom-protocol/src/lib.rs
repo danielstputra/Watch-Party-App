@@ -65,6 +65,10 @@ pub struct Participant {
     pub local_media_mismatch: bool,
     #[serde(default)]
     pub local_media_ready: bool,
+    #[serde(default)]
+    pub in_voice: bool,
+    #[serde(default)]
+    pub is_muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +216,13 @@ pub enum ClientMessage {
         signal: RtcSignalPayload,
     },
     EndRoom,
+    #[serde(rename_all = "camelCase")]
+    VoiceState { in_voice: bool, is_muted: bool },
+    #[serde(rename_all = "camelCase")]
+    VoiceSignal {
+        target_id: String,
+        signal: RtcSignalPayload,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

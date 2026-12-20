@@ -71,6 +71,10 @@ export function RoomPage({
     screenSharerId,
     screenSharerName,
     screenStream,
+    inVoice,
+    isMicMuted,
+    isAnyoneSpeaking,
+    autoDucking,
     connect,
     disconnect,
     sendControlPlay,
@@ -86,6 +90,10 @@ export function RoomPage({
     sendLocalMediaStatus,
     startScreenShare,
     stopScreenShare,
+    joinVoice,
+    leaveVoice,
+    toggleMicMute,
+    setAutoDucking,
     endRoom,
     evaluateDrift,
     clearError,
@@ -121,6 +129,7 @@ export function RoomPage({
   const [showFloatingChat, setShowFloatingChat] = useState(true);
   const [theaterMode, setTheaterMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -143,6 +152,15 @@ export function RoomPage({
       videoEl.srcObject = null;
     }
   }, [screenStream]);
+
+  // Auto-Ducking: lower media volume smoothly while someone speaks in voice chat
+  useEffect(() => {
+    if (!inVoice || !autoDucking) {
+      adapterRef.current?.setVolume(1.0);
+      return;
+    }
+    adapterRef.current?.setVolume(isAnyoneSpeaking ? 0.3 : 1.0);
+  }, [inVoice, autoDucking, isAnyoneSpeaking]);
 
   // Check room metadata on mount
   useEffect(() => {
@@ -650,6 +668,23 @@ export function RoomPage({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [status, canControl, media, localTime, playback.isPlaying, sendControlPause, sendControlPlay, sendControlSeek]);
+
+  const handleToggleVoice = async () => {
+    setVoiceFeedback(null);
+    if (inVoice) {
+      leaveVoice();
+      return;
+    }
+    try {
+      await joinVoice();
+    } catch (err) {
+      setVoiceFeedback(
+        err instanceof Error
+          ? err.message
+          : "Izin mikrofon ditolak. Aktifkan izin mikrofon lalu coba lagi."
+      );
+    }
+  };
 
   const handleToggleScreenShare = async () => {
     setMediaError(null);
@@ -1314,6 +1349,17 @@ export function RoomPage({
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                        {p.inVoice && (
+                          <span
+                            className={`px-2 py-0.5 rounded ${
+                              p.isMuted
+                                ? "bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                                : "bg-[var(--status-synced-bg)] text-[var(--status-synced)]"
+                            }`}
+                          >
+                            {p.isMuted ? "Dibisukan" : "Mic aktif"}
+                          </span>
+                        )}
                         {p.isHost && (
                           <span className="px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-medium">
                             Host
@@ -1333,6 +1379,43 @@ export function RoomPage({
                     </li>
                   ))}
                 </ul>
+
+                <div className="pt-4 border-t border-[var(--border)] space-y-3">
+                  <h2 className="text-sm font-semibold">Obrolan Suara (Voice Chat)</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Ngobrol langsung tanpa mengetik lewat WebRTC P2P.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      variant={inVoice ? "danger" : "primary"}
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => void handleToggleVoice()}
+                    >
+                      {inVoice ? "Keluar Suara" : "Gabung Suara"}
+                    </Button>
+                    {inVoice && (
+                      <Button variant="secondary" size="sm" onClick={toggleMicMute}>
+                        {isMicMuted ? "Aktifkan Mic" : "Bisukan Mic"}
+                      </Button>
+                    )}
+                  </div>
+                  {voiceFeedback && (
+                    <p
+                      role="alert"
+                      className="rounded-[6px] border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-3 py-2 text-xs text-[var(--status-error)]"
+                    >
+                      {voiceFeedback}
+                    </p>
+                  )}
+                  <ToggleSwitch
+                    id="setting-auto-ducking"
+                    checked={autoDucking}
+                    onChange={setAutoDucking}
+                    label="Auto-Ducking"
+                    description="Volume film otomatis mengecil ke 30% saat ada yang berbicara."
+                  />
+                </div>
 
                 {isHost && (
                   <div className="pt-4 border-t border-[var(--border)] space-y-3">

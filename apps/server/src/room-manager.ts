@@ -26,6 +26,8 @@ export interface ConnectedClient {
   joinedAt: number;
   localMediaMismatch: boolean;
   localMediaReady: boolean;
+  inVoice: boolean;
+  isMuted: boolean;
   send: (msg: ServerMessage) => void;
   actionTimestamps: number[];
 }
@@ -178,6 +180,8 @@ export class RoomManager {
         joinedAt: c.joinedAt,
         localMediaMismatch: c.localMediaMismatch,
         localMediaReady: c.localMediaReady,
+        inVoice: c.inVoice,
+        isMuted: c.isMuted,
       }));
   }
 
@@ -255,6 +259,8 @@ export class RoomManager {
       joinedAt: Date.now(),
       localMediaMismatch: false,
       localMediaReady: false,
+      inVoice: false,
+      isMuted: true,
       send: params.send,
       actionTimestamps: [],
     };

@@ -297,7 +297,11 @@ export async function createServer(config: ServerConfig = {}) {
       }
 
       // Apply per-client rate limiting (max 5 actions/sec) for non-ICE control messages
-      if (msg.type !== "RTC_SIGNAL" && !roomManager.checkRateLimit(activeClient, 5)) {
+      if (
+        msg.type !== "RTC_SIGNAL" &&
+        msg.type !== "VOICE_SIGNAL" &&
+        !roomManager.checkRateLimit(activeClient, 5)
+      ) {
         sendJson(ws, {
           type: "ERROR",
           code: "RATE_LIMITED",
@@ -560,6 +564,28 @@ export async function createServer(config: ServerConfig = {}) {
           if (!target || target.id === activeClient.id) return;
           target.send({
             type: "RTC_SIGNAL",
+            fromId: activeClient.id,
+            fromName: activeClient.nickname,
+            signal: msg.signal,
+          });
+          break;
+        }
+
+        case "VOICE_STATE": {
+          activeClient.inVoice = msg.inVoice;
+          activeClient.isMuted = msg.isMuted;
+          roomManager.broadcast(activeRoom, {
+            type: "PARTICIPANTS_UPDATED",
+            participants: roomManager.getParticipants(activeRoom),
+          });
+          break;
+        }
+
+        case "VOICE_SIGNAL": {
+          const target = activeRoom.clients.get(msg.targetId);
+          if (!target || target.id === activeClient.id) return;
+          target.send({
+            type: "VOICE_SIGNAL",
             fromId: activeClient.id,
             fromName: activeClient.nickname,
             signal: msg.signal,

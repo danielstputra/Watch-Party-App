@@ -20,6 +20,7 @@ import {
 import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
 import { ScreenShareManager } from "../lib/screen-share.js";
+import { VoiceChatManager } from "../lib/voice-chat.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
@@ -52,6 +53,11 @@ interface RoomStoreState {
   screenSharerName: string | null;
   screenStream: MediaStream | null;
 
+  inVoice: boolean;
+  isMicMuted: boolean;
+  isAnyoneSpeaking: boolean;
+  autoDucking: boolean;
+
   connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
   disconnect: () => void;
   send: (msg: ClientMessage) => void;
@@ -68,6 +74,10 @@ interface RoomStoreState {
   sendLocalMediaStatus: (ready: boolean, mismatch: boolean) => void;
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => void;
+  joinVoice: () => Promise<void>;
+  leaveVoice: () => void;
+  toggleMicMute: () => void;
+  setAutoDucking: (enabled: boolean) => void;
   endRoom: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
@@ -91,6 +101,31 @@ let activeWs: WebSocket | null = null;
 let pingTimer: number | null = null;
 let isSoftSyncing = false;
 let screenManager: ScreenShareManager | null = null;
+let voiceManager: VoiceChatManager | null = null;
+
+function notifyAndroidForegroundService(action: "start" | "stop", roomId?: string): void {
+  const cap = (
+    window as unknown as {
+      Capacitor?: {
+        isNativePlatform?: () => boolean;
+        getPlatform?: () => string;
+        Plugins?: {
+          SyncRoomPlayer?: {
+            startVoiceForegroundService?: (opts: { roomId: string }) => Promise<void>;
+            stopVoiceForegroundService?: () => Promise<void>;
+          };
+        };
+      };
+    }
+  ).Capacitor;
+  if (!cap?.isNativePlatform?.() || cap.getPlatform?.() !== "android") return;
+  const plugin = cap.Plugins?.SyncRoomPlayer;
+  if (action === "start" && roomId) {
+    void plugin?.startVoiceForegroundService?.({ roomId }).catch(() => undefined);
+  } else if (action === "stop") {
+    void plugin?.stopVoiceForegroundService?.().catch(() => undefined);
+  }
+}
 const clockEstimator = new ClockEstimator(5);
 const versionGate = new VersionGate();
 
@@ -140,9 +175,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   screenSharerName: null,
   screenStream: null,
 
+  inVoice: false,
+  isMicMuted: false,
+  isAnyoneSpeaking: false,
+  autoDucking: true,
+
   connect: ({ roomId, nickname, pin }) => {
     // Clean up any existing connection first
     get().disconnect();
+
+    voiceManager = new VoiceChatManager({
+      sendSignal: (targetId, signal) => {
+        get().send({ type: "VOICE_SIGNAL", targetId, signal });
+      },
+      onSpeakingChange: (isAnyoneSpeaking) => {
+        set({ isAnyoneSpeaking });
+      },
+    });
 
     screenManager = new ScreenShareManager({
       sendSignal: (targetId, signal) => {
@@ -263,6 +312,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
               }
             }
           }
+
+          // Clean up departed voice peers
+          if (voiceManager && selfId) {
+            const activeIds = new Set(msg.participants.filter((p) => p.inVoice).map((p) => p.id));
+            for (const prev of prevParticipants) {
+              if (prev.inVoice && !activeIds.has(prev.id) && prev.id !== selfId) {
+                voiceManager.closePeer(prev.id);
+              }
+            }
+          }
           break;
         }
 
@@ -311,16 +370,29 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
           break;
         }
 
+        case "VOICE_SIGNAL": {
+          if (voiceManager) {
+            void voiceManager.handleSignal(msg.fromId, msg.signal).catch(() => undefined);
+          }
+          break;
+        }
+
         case "ROOM_ENDED": {
           clearTimers();
           screenManager?.stopLocalShare();
           screenManager = null;
+          voiceManager?.leave();
+          voiceManager = null;
+          notifyAndroidForegroundService("stop");
           set({
             status: "ended",
             roomEndedReason: msg.reason,
             screenSharerId: null,
             screenSharerName: null,
             screenStream: null,
+            inVoice: false,
+            isMicMuted: false,
+            isAnyoneSpeaking: false,
             media: null,
             syncHealth: "idle",
           });
@@ -369,6 +441,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     clearTimers();
     screenManager?.stopLocalShare();
     screenManager = null;
+    voiceManager?.leave();
+    voiceManager = null;
+    notifyAndroidForegroundService("stop");
     if (activeWs) {
       const prev = activeWs;
       activeWs = null;
@@ -395,6 +470,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       screenSharerId: null,
       screenSharerName: null,
       screenStream: null,
+      inVoice: false,
+      isMicMuted: false,
+      isAnyoneSpeaking: false,
     });
   },
 
@@ -479,8 +557,47 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     set({ screenSharerId: null, screenSharerName: null, screenStream: null });
   },
 
+  joinVoice: async () => {
+    if (!voiceManager) {
+      throw new Error("Koneksi ruang belum siap.");
+    }
+    await voiceManager.join();
+    const { selfId, roomId, participants } = get();
+    set({ inVoice: true, isMicMuted: false });
+    get().send({ type: "VOICE_STATE", inVoice: true, isMuted: false });
+    if (roomId) {
+      notifyAndroidForegroundService("start", roomId);
+    }
+    for (const p of participants) {
+      if (p.id !== selfId && p.inVoice) {
+        await voiceManager.callPeer(p.id).catch(() => undefined);
+      }
+    }
+  },
+
+  leaveVoice: () => {
+    voiceManager?.leave();
+    notifyAndroidForegroundService("stop");
+    set({ inVoice: false, isMicMuted: false, isAnyoneSpeaking: false });
+    get().send({ type: "VOICE_STATE", inVoice: false, isMuted: true });
+  },
+
+  toggleMicMute: () => {
+    if (!voiceManager || !get().inVoice) return;
+    const nextMuted = !get().isMicMuted;
+    voiceManager.setMuted(nextMuted);
+    set({ isMicMuted: nextMuted });
+    get().send({ type: "VOICE_STATE", inVoice: true, isMuted: nextMuted });
+  },
+
+  setAutoDucking: (enabled) => {
+    set({ autoDucking: enabled });
+  },
+
   endRoom: () => {
     screenManager?.stopLocalShare();
+    voiceManager?.leave();
+    notifyAndroidForegroundService("stop");
     get().send({ type: "END_ROOM" });
   },
 
