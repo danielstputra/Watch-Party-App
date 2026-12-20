@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SyncRoom</string>
+    <string name="title_activity_main">SyncRoom</string>
+    <string name="package_name">app.syncroom.mobile</string>
+    <string name="custom_url_scheme">app.syncroom.mobile</string>
+</resources>
