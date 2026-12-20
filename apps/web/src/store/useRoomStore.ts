@@ -698,7 +698,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       throw new Error("Koneksi ruang belum siap. Tunggu sampai status Tersinkron.");
     }
     const stream = await screenManager.startLocalShare(get().privacyBlurEnabled);
-    const { selfId, nickname, participants } = get();
+    const { selfId, nickname, participants, playback } = get();
+    if (playback.isPlaying) {
+      get().sendControlPause(playback.anchorMediaTime);
+    }
     set({
       screenSharerId: selfId,
       screenSharerName: nickname,

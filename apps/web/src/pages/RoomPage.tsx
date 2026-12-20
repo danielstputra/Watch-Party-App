@@ -404,6 +404,18 @@ export function RoomPage({
     }
   }, [screenStream]);
 
+  // Pause and mute any previously loaded video while screen share is active
+  useEffect(() => {
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    if (isScreenActive) {
+      adapter.pause();
+      adapter.setMuted(true);
+    } else {
+      adapter.setMuted(isMuted);
+    }
+  }, [isScreenActive, isMuted]);
+
   // Auto-Ducking: lower media volume smoothly while someone speaks in voice chat
   useEffect(() => {
     if (!inVoice || !autoDucking) {
@@ -1721,14 +1733,29 @@ export function RoomPage({
           </div>
 
           {/* Media status summary below controls on desktop */}
-          {media && (
+          {(media || isScreenActive) && (
             <div className="px-4 py-3 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
               <div className="truncate">
-                Diputar: <span className="text-[var(--text-primary)] font-medium">{media.title ?? media.mediaId}</span>
-                {subtitle && (
-                  <span className="ml-2 text-[var(--accent)]">
-                    Subtitle: {subtitle.label}
-                  </span>
+                {isScreenActive ? (
+                  <>
+                    Menampilkan:{" "}
+                    <span className="text-[var(--text-primary)] font-medium">
+                      Layar bersama {screenSharerName ?? "Host"}
+                      {isSelfSharing ? " (Anda)" : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Diputar:{" "}
+                    <span className="text-[var(--text-primary)] font-medium">
+                      {media?.title ?? media?.mediaId}
+                    </span>
+                    {subtitle && (
+                      <span className="ml-2 text-[var(--accent)]">
+                        Subtitle: {subtitle.label}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               <span>
