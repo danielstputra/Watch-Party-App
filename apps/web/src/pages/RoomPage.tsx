@@ -1035,7 +1035,7 @@ export function RoomPage({
 
           <div
             ref={videoStageRef}
-            className="sticky top-0 lg:relative z-20 w-full aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0 bg-black overflow-hidden border-b border-[var(--border-subtle)]"
+            className="sticky top-0 lg:relative z-20 w-full aspect-video lg:aspect-auto lg:flex-1 lg:min-h-0 bg-black overflow-hidden border-b border-[var(--border-subtle)] lg:border-b-0"
           >
             <div ref={playerContainerRef} className={`w-full h-full ${isScreenActive ? "hidden" : ""}`} />
 
@@ -1178,7 +1178,7 @@ export function RoomPage({
           </div>
 
           {/* Playback Controls & Reaction Bar */}
-          <div className="px-3 sm:px-4 py-3 bg-[var(--surface-panel)] border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 sm:px-4 py-3 lg:min-h-[72px] bg-[var(--surface-panel)] border-b border-[var(--border)] lg:border-b-0 lg:border-t lg:border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <Button
                 variant="secondary"
@@ -1369,7 +1369,7 @@ export function RoomPage({
 
                 <form
                   onSubmit={handleChatSubmit}
-                  className="sr-safe-bottom p-3 border-t border-[var(--border)] bg-[var(--surface-card)] flex gap-2"
+                  className="sr-safe-bottom px-3 sm:px-4 py-3 lg:min-h-[72px] border-t border-[var(--border-subtle)] bg-[var(--surface-card)] flex items-center gap-2 shrink-0"
                 >
                   <label htmlFor="chat-input" className="sr-only">
                     Tulis pesan obrolan
