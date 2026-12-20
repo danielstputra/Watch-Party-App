@@ -114,7 +114,7 @@ export async function createServer(config: ServerConfig = {}) {
 
       const data: ReleaseInfoResponse = {
         latestVersion: tagName,
-        releaseName: typeof json.name === "string" && json.name.trim() ? json.name : `SyncRoom v${tagName}`,
+        releaseName: typeof json.name === "string" && json.name.trim() ? json.name : `LDR Room v${tagName}`,
         changelog:
           typeof json.body === "string" && json.body.trim() ? json.body.trim() : fallback.changelog,
         publishedAt: typeof json.published_at === "string" ? json.published_at : null,

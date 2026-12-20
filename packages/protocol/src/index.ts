@@ -339,7 +339,7 @@ export const RoomInfoResponseSchema = z.object({
 });
 export type RoomInfoResponse = z.infer<typeof RoomInfoResponseSchema>;
 
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.0.1";
 export const DEFAULT_GITHUB_REPO = "danielstputra/Watch-Party-App";
 
 export const ReleaseInfoResponseSchema = z.object({

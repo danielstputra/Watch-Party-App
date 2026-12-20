@@ -50,20 +50,29 @@ jobs:
           pnpm --filter @syncroom/web... build
           pnpm --filter @syncroom/mobile exec cap sync android
 
+      - name: Compute APK version from APP_VERSION
+        id: version
+        run: |
+          APP_VERSION=$(node -e "const fs=require('fs'); const m=/export const APP_VERSION = \"([^\"]+)\"/.exec(fs.readFileSync('packages/protocol/src/index.ts','utf8')); if(!m) process.exit(1); console.log(m[1]);")
+          VERSION_CODE=$(node -e "const [maj,min,pat]='${APP_VERSION}'.split('.').map(n=>parseInt(n,10)||0); const off=Number('${{ github.run_number }}')%999; console.log(maj*10000000 + min*100000 + pat*1000 + off);")
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${APP_VERSION}-ci.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
       - name: Build Android debug APK
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon -PappVersionCode=${{ steps.version.outputs.version_code }} -PappVersionName=${{ steps.version.outputs.version_name }}
 
       - name: Rename APK artifact
-        run: cp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk "SyncRoom-debug-${GITHUB_SHA::7}.apk"
+        run: cp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk "LDR-Room-v${{ steps.version.outputs.app_version }}-ci.${{ github.run_number }}-${GITHUB_SHA::7}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SyncRoom-Android-APK
-          path: "SyncRoom-debug-*.apk"
+          name: LDR-Room-Android-APK
+          path: "LDR-Room-*.apk"
           retention-days: 30
 
   verify-rust:

@@ -51,6 +51,18 @@ jobs:
           pnpm lint
           pnpm test
 
+      - name: Compute and sync release version
+        id: version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          CLEAN_VERSION="${RELEASE_TAG#v}"
+          VERSION_CODE=$(node -e "const [maj,min,pat]='${CLEAN_VERSION}'.split('.').map(n=>parseInt(n,10)||0); console.log(maj*10000000 + min*100000 + pat*1000 + 999);")
+          echo "app_version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          # Ensure bundled web/APK JS reports the exact release tag version
+          node -e "const fs=require('fs'); const p='packages/protocol/src/index.ts'; const s=fs.readFileSync(p,'utf8'); fs.writeFileSync(p, s.replace(/export const APP_VERSION = \"[^\"]+\";/, 'export const APP_VERSION = \"${CLEAN_VERSION}\";'));"
+
       - name: Build web assets and sync Android
         env:
           VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
@@ -62,7 +74,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon -PappVersionCode=${{ steps.version.outputs.version_code }} -PappVersionName=${{ steps.version.outputs.app_version }}
 
       - name: Rename APK with release tag
         env:

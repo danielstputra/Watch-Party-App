@@ -4,11 +4,13 @@ android {
     namespace "app.syncroom.mobile"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
+        def appVersionCode = project.hasProperty('appVersionCode') ? project.property('appVersionCode').toInteger() : 10001999
+        def appVersionName = project.hasProperty('appVersionName') ? project.property('appVersionName').toString() : "1.0.1"
         applicationId "app.syncroom.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
