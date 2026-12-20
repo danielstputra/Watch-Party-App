@@ -10,3 +10,7 @@ test-results/
 playwright-report/
 .DS_Store
 Thumbs.db
+*.jks
+*.keystore
+*.p12
+keystore.properties
