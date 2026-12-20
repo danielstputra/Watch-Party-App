@@ -288,6 +288,8 @@ export function RoomPage({
     moved: boolean;
   } | null>(null);
   const didDragCamRef = useRef(false);
+  const lastPolledTimeRef = useRef<number | null>(null);
+  const lastPolledAtRef = useRef<number>(Date.now());
   const [shareOpen, setShareOpen] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -615,10 +617,16 @@ export function RoomPage({
       }
 
       if (event.type === "play") {
+        lastPolledTimeRef.current = event.currentTime;
+        lastPolledAtRef.current = Date.now();
         sendControlPlay(event.currentTime);
       } else if (event.type === "pause") {
+        lastPolledTimeRef.current = event.currentTime;
+        lastPolledAtRef.current = Date.now();
         sendControlPause(event.currentTime);
       } else if (event.type === "seeked") {
+        lastPolledTimeRef.current = event.currentTime;
+        lastPolledAtRef.current = Date.now();
         sendControlSeek(event.currentTime);
       }
     });
@@ -658,6 +666,8 @@ export function RoomPage({
 
     if (action.kind === "hard-seek") {
       void adapter.seek(action.targetTimeSec);
+      lastPolledTimeRef.current = action.targetTimeSec;
+      lastPolledAtRef.current = Date.now();
       adapter.setPlaybackRate(action.targetRate);
     } else if (action.kind === "soft-sync") {
       adapter.setPlaybackRate(action.targetRate);
@@ -678,22 +688,59 @@ export function RoomPage({
     return () => window.clearTimeout(resetTimer);
   }, [playback, media, evaluateDrift]);
 
+  // Fast local seek detector for YouTube/Vimeo iframes (which do not emit a native "seeked" event)
+  useEffect(() => {
+    if (status !== "connected" || !media || !canControl || isScreenActive) {
+      lastPolledTimeRef.current = null;
+      return;
+    }
+
+    const poll = window.setInterval(() => {
+      const adapter = adapterRef.current;
+      if (!adapter || applyingRemoteRef.current) return;
+      const curTime = adapter.getCurrentTime();
+      const dur = adapter.getDuration();
+      const now = Date.now();
+      setLocalTime(curTime);
+      if (dur > 0) setLocalDuration(dur);
+
+      const prevTime = lastPolledTimeRef.current;
+      const elapsedSec = Math.max(0, (now - lastPolledAtRef.current) / 1000);
+      lastPolledTimeRef.current = curTime;
+      lastPolledAtRef.current = now;
+
+      if (prevTime === null) return;
+      const pb = useRoomStore.getState().playback;
+      const expected = pb.isPlaying ? prevTime + elapsedSec * pb.playbackRate : prevTime;
+      if (Math.abs(curTime - expected) > 1.8) {
+        sendControlSeek(curTime, pb.isPlaying);
+      }
+    }, 500);
+
+    return () => window.clearInterval(poll);
+  }, [status, media, canControl, isScreenActive, sendControlSeek]);
+
   // Periodic 3-tier drift check every 2.5 seconds (ARCHITECTURE.md 3.3)
   useEffect(() => {
     if (status !== "connected" || !media) return;
 
     const interval = window.setInterval(() => {
       const adapter = adapterRef.current;
-      if (!adapter) return;
+      if (!adapter || applyingRemoteRef.current) return;
       const curTime = adapter.getCurrentTime();
       const dur = adapter.getDuration();
       setLocalTime(curTime);
       if (dur > 0) setLocalDuration(dur);
 
+      // Host / authorized controller owns manual seeking; never snap them back mid-scrub
+      if (canControl) return;
+
       const action = evaluateDrift(curTime, dur);
       if (action.kind === "hard-seek") {
         applyingRemoteRef.current = true;
         void adapter.seek(action.targetTimeSec);
+        lastPolledTimeRef.current = action.targetTimeSec;
+        lastPolledAtRef.current = Date.now();
         adapter.setPlaybackRate(action.targetRate);
         window.setTimeout(() => {
           applyingRemoteRef.current = false;
@@ -706,7 +753,7 @@ export function RoomPage({
     }, 2500);
 
     return () => window.clearInterval(interval);
-  }, [status, media, evaluateDrift]);
+  }, [status, media, canControl, evaluateDrift]);
 
   const handleGateSubmit = (e: React.FormEvent) => {
     e.preventDefault();

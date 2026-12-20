@@ -645,17 +645,44 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   },
 
   sendControlPlay: (mediaTime) => {
-    get().send({ type: "CONTROL_PLAY", mediaTime: Math.max(0, mediaTime) });
+    const safeTime = Math.max(0, mediaTime);
+    set((state) => ({
+      playback: {
+        ...state.playback,
+        isPlaying: true,
+        anchorMediaTime: safeTime,
+        anchorServerTs: Math.round(clockEstimator.getServerNow(Date.now())),
+      },
+    }));
+    get().send({ type: "CONTROL_PLAY", mediaTime: safeTime });
   },
 
   sendControlPause: (mediaTime) => {
-    get().send({ type: "CONTROL_PAUSE", mediaTime: Math.max(0, mediaTime) });
+    const safeTime = Math.max(0, mediaTime);
+    set((state) => ({
+      playback: {
+        ...state.playback,
+        isPlaying: false,
+        anchorMediaTime: safeTime,
+        anchorServerTs: Math.round(clockEstimator.getServerNow(Date.now())),
+      },
+    }));
+    get().send({ type: "CONTROL_PAUSE", mediaTime: safeTime });
   },
 
   sendControlSeek: (mediaTime, isPlaying) => {
+    const safeTime = Math.max(0, mediaTime);
+    set((state) => ({
+      playback: {
+        ...state.playback,
+        isPlaying: isPlaying ?? state.playback.isPlaying,
+        anchorMediaTime: safeTime,
+        anchorServerTs: Math.round(clockEstimator.getServerNow(Date.now())),
+      },
+    }));
     get().send({
       type: "CONTROL_SEEK",
-      mediaTime: Math.max(0, mediaTime),
+      mediaTime: safeTime,
       ...(isPlaying !== undefined ? { isPlaying } : {}),
     });
   },
