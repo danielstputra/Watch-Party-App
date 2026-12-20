@@ -69,6 +69,7 @@ impl ConnectedClient {
             local_media_ready: self.local_media_ready,
             in_voice: false,
             is_muted: true,
+            in_cam: false,
         }
     }
 

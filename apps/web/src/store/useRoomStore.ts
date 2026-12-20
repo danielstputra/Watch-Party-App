@@ -21,6 +21,7 @@ import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
 import { ScreenShareManager } from "../lib/screen-share.js";
 import { VoiceChatManager } from "../lib/voice-chat.js";
+import { FaceCamManager } from "../lib/face-cam.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
@@ -59,6 +60,11 @@ interface RoomStoreState {
   isAnyoneSpeaking: boolean;
   autoDucking: boolean;
 
+  inCam: boolean;
+  localCamStream: MediaStream | null;
+  remoteCamStreams: Record<string, MediaStream>;
+  showCamOverlay: boolean;
+
   connect: (params: { roomId: string; nickname: string; pin?: string }) => void;
   disconnect: () => void;
   send: (msg: ClientMessage) => void;
@@ -80,6 +86,9 @@ interface RoomStoreState {
   leaveVoice: () => void;
   toggleMicMute: () => void;
   setAutoDucking: (enabled: boolean) => void;
+  startCam: () => Promise<void>;
+  stopCam: () => void;
+  setShowCamOverlay: (enabled: boolean) => void;
   endRoom: () => void;
   evaluateDrift: (localTimeSec: number, durationSec: number) => DriftAction;
   clearError: () => void;
@@ -104,6 +113,7 @@ let pingTimer: number | null = null;
 let isSoftSyncing = false;
 let screenManager: ScreenShareManager | null = null;
 let voiceManager: VoiceChatManager | null = null;
+let camManager: FaceCamManager | null = null;
 
 function notifyAndroidForegroundService(action: "start" | "stop", roomId?: string): void {
   const cap = (
@@ -183,9 +193,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   isAnyoneSpeaking: false,
   autoDucking: true,
 
+  inCam: false,
+  localCamStream: null,
+  remoteCamStreams: {},
+  showCamOverlay: true,
+
   connect: ({ roomId, nickname, pin }) => {
     // Clean up any existing connection first
     get().disconnect();
+
+    camManager = new FaceCamManager({
+      sendSignal: (targetId, signal) => {
+        get().send({ type: "CAM_SIGNAL", targetId, signal });
+      },
+      onRemoteStreamsChange: (streams) => {
+        set({ remoteCamStreams: streams });
+      },
+    });
 
     voiceManager = new VoiceChatManager({
       sendSignal: (targetId, signal) => {
@@ -325,6 +349,24 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
               }
             }
           }
+
+          // Connect/cleanup camera peers
+          if (camManager && selfId) {
+            const activeCamIds = new Set(msg.participants.filter((p) => p.inCam).map((p) => p.id));
+            const prevIds = new Set(prevParticipants.map((p) => p.id));
+            if (camManager.getLocalStream()) {
+              for (const p of msg.participants) {
+                if (p.id !== selfId && !prevIds.has(p.id)) {
+                  void camManager.callPeer(p.id).catch(() => undefined);
+                }
+              }
+            }
+            for (const prev of prevParticipants) {
+              if (prev.inCam && !activeCamIds.has(prev.id) && prev.id !== selfId) {
+                camManager.closePeer(prev.id);
+              }
+            }
+          }
           break;
         }
 
@@ -380,12 +422,21 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
           break;
         }
 
+        case "CAM_SIGNAL": {
+          if (camManager) {
+            void camManager.handleSignal(msg.fromId, msg.signal).catch(() => undefined);
+          }
+          break;
+        }
+
         case "ROOM_ENDED": {
           clearTimers();
           screenManager?.stopLocalShare();
           screenManager = null;
           voiceManager?.leave();
           voiceManager = null;
+          camManager?.stopLocalCam();
+          camManager = null;
           notifyAndroidForegroundService("stop");
           set({
             status: "ended",
@@ -396,6 +447,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
             inVoice: false,
             isMicMuted: false,
             isAnyoneSpeaking: false,
+            inCam: false,
+            localCamStream: null,
+            remoteCamStreams: {},
             media: null,
             syncHealth: "idle",
           });
@@ -446,6 +500,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     screenManager = null;
     voiceManager?.leave();
     voiceManager = null;
+    camManager?.stopLocalCam();
+    camManager = null;
     notifyAndroidForegroundService("stop");
     if (activeWs) {
       const prev = activeWs;
@@ -476,6 +532,9 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       inVoice: false,
       isMicMuted: false,
       isAnyoneSpeaking: false,
+      inCam: false,
+      localCamStream: null,
+      remoteCamStreams: {},
     });
   },
 
@@ -601,9 +660,35 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     set({ autoDucking: enabled });
   },
 
+  startCam: async () => {
+    if (!camManager) {
+      throw new Error("Koneksi ruang belum siap.");
+    }
+    const stream = await camManager.startLocalCam();
+    const { selfId, participants } = get();
+    set({ inCam: true, localCamStream: stream });
+    get().send({ type: "CAM_STATE", inCam: true });
+    for (const p of participants) {
+      if (p.id !== selfId) {
+        await camManager.callPeer(p.id).catch(() => undefined);
+      }
+    }
+  },
+
+  stopCam: () => {
+    camManager?.stopLocalCam();
+    set({ inCam: false, localCamStream: null, remoteCamStreams: {} });
+    get().send({ type: "CAM_STATE", inCam: false });
+  },
+
+  setShowCamOverlay: (enabled) => {
+    set({ showCamOverlay: enabled });
+  },
+
   endRoom: () => {
     screenManager?.stopLocalShare();
     voiceManager?.leave();
+    camManager?.stopLocalCam();
     notifyAndroidForegroundService("stop");
     get().send({ type: "END_ROOM" });
   },

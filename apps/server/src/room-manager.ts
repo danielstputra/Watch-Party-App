@@ -28,6 +28,7 @@ export interface ConnectedClient {
   localMediaReady: boolean;
   inVoice: boolean;
   isMuted: boolean;
+  inCam: boolean;
   send: (msg: ServerMessage) => void;
   actionTimestamps: number[];
 }
@@ -182,6 +183,7 @@ export class RoomManager {
         localMediaReady: c.localMediaReady,
         inVoice: c.inVoice,
         isMuted: c.isMuted,
+        inCam: c.inCam,
       }));
   }
 
@@ -261,6 +263,7 @@ export class RoomManager {
       localMediaReady: false,
       inVoice: false,
       isMuted: true,
+      inCam: false,
       send: params.send,
       actionTimestamps: [],
     };

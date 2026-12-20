@@ -43,6 +43,38 @@ export interface RoomPageProps {
   onLeave: () => void;
 }
 
+function FaceCamTile({
+  stream,
+  label,
+  mirrored = false,
+}: {
+  stream: MediaStream;
+  label: string;
+  mirrored?: boolean;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    ref.current.srcObject = stream;
+    void ref.current.play().catch(() => undefined);
+  }, [stream]);
+
+  return (
+    <div className="relative w-24 sm:w-32 aspect-video rounded-[8px] overflow-hidden border border-[var(--border-strong)] bg-black shadow-lg">
+      <video
+        ref={ref}
+        autoPlay
+        playsInline
+        muted
+        className={`w-full h-full object-cover ${mirrored ? "-scale-x-100" : ""}`}
+      />
+      <span className="absolute bottom-1 left-1 max-w-[90%] truncate px-1.5 py-0.5 rounded bg-[var(--overlay-bg)] text-[10px] text-[#F3F4F6]">
+        {label}
+      </span>
+    </div>
+  );
+}
+
 export function RoomPage({
   roomId,
   initialNickname,
@@ -76,6 +108,10 @@ export function RoomPage({
     isMicMuted,
     isAnyoneSpeaking,
     autoDucking,
+    inCam,
+    localCamStream,
+    remoteCamStreams,
+    showCamOverlay,
     connect,
     disconnect,
     sendControlPlay,
@@ -96,6 +132,9 @@ export function RoomPage({
     leaveVoice,
     toggleMicMute,
     setAutoDucking,
+    startCam,
+    stopCam,
+    setShowCamOverlay,
     endRoom,
     evaluateDrift,
     clearError,
@@ -671,6 +710,23 @@ export function RoomPage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [status, canControl, media, localTime, playback.isPlaying, sendControlPause, sendControlPlay, sendControlSeek]);
 
+  const handleToggleCam = async () => {
+    setVoiceFeedback(null);
+    if (inCam) {
+      stopCam();
+      return;
+    }
+    try {
+      await startCam();
+    } catch (err) {
+      setVoiceFeedback(
+        err instanceof Error
+          ? err.message
+          : "Izin kamera ditolak. Aktifkan izin kamera lalu coba lagi."
+      );
+    }
+  };
+
   const handleToggleVoice = async () => {
     setVoiceFeedback(null);
     if (inVoice) {
@@ -1109,6 +1165,29 @@ export function RoomPage({
 
             {/* Transient floating emoji reactions (FR-11) */}
             <FloatingReactions items={reactions} />
+
+            {/* Floating Face Cam Overlay (WebRTC P2P PiP) */}
+            {showCamOverlay && (localCamStream || Object.keys(remoteCamStreams).length > 0) && (
+              <div
+                className={`absolute right-3 z-20 flex flex-col gap-2 ${
+                  isFullscreen ? "top-16" : "top-3"
+                }`}
+              >
+                {localCamStream && (
+                  <FaceCamTile stream={localCamStream} label="Anda" mirrored />
+                )}
+                {Object.entries(remoteCamStreams).map(([peerId, stream]) => {
+                  const p = participants.find((item) => item.id === peerId);
+                  return (
+                    <FaceCamTile
+                      key={peerId}
+                      stream={stream}
+                      label={p?.nickname ?? "Peserta"}
+                    />
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Playback Controls & Reaction Bar */}
@@ -1387,7 +1466,7 @@ export function RoomPage({
                   <p className="text-xs text-[var(--text-secondary)]">
                     Ngobrol langsung tanpa mengetik lewat WebRTC P2P.
                   </p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       variant={inVoice ? "danger" : "primary"}
                       size="sm"
@@ -1401,6 +1480,14 @@ export function RoomPage({
                         {isMicMuted ? "Aktifkan Mic" : "Bisukan Mic"}
                       </Button>
                     )}
+                    <Button
+                      variant={inCam ? "danger" : "secondary"}
+                      size="sm"
+                      className="w-full"
+                      onClick={() => void handleToggleCam()}
+                    >
+                      {inCam ? "Matikan Kamera" : "Nyalakan Kamera"}
+                    </Button>
                   </div>
                   {voiceFeedback && (
                     <p
@@ -1410,6 +1497,13 @@ export function RoomPage({
                       {voiceFeedback}
                     </p>
                   )}
+                  <ToggleSwitch
+                    id="setting-cam-overlay"
+                    checked={showCamOverlay}
+                    onChange={setShowCamOverlay}
+                    label="Tampilkan Overlay Kamera"
+                    description="Menampilkan kotak wajah kecil di pojok kanan atas video."
+                  />
                   <ToggleSwitch
                     id="setting-auto-ducking"
                     checked={autoDucking}

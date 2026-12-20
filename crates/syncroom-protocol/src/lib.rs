@@ -69,6 +69,8 @@ pub struct Participant {
     pub in_voice: bool,
     #[serde(default)]
     pub is_muted: bool,
+    #[serde(default)]
+    pub in_cam: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +222,13 @@ pub enum ClientMessage {
     VoiceState { in_voice: bool, is_muted: bool },
     #[serde(rename_all = "camelCase")]
     VoiceSignal {
+        target_id: String,
+        signal: RtcSignalPayload,
+    },
+    #[serde(rename_all = "camelCase")]
+    CamState { in_cam: bool },
+    #[serde(rename_all = "camelCase")]
+    CamSignal {
         target_id: String,
         signal: RtcSignalPayload,
     },

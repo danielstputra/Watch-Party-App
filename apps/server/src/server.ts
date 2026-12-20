@@ -300,6 +300,7 @@ export async function createServer(config: ServerConfig = {}) {
       if (
         msg.type !== "RTC_SIGNAL" &&
         msg.type !== "VOICE_SIGNAL" &&
+        msg.type !== "CAM_SIGNAL" &&
         !roomManager.checkRateLimit(activeClient, 5)
       ) {
         sendJson(ws, {
@@ -586,6 +587,27 @@ export async function createServer(config: ServerConfig = {}) {
           if (!target || target.id === activeClient.id) return;
           target.send({
             type: "VOICE_SIGNAL",
+            fromId: activeClient.id,
+            fromName: activeClient.nickname,
+            signal: msg.signal,
+          });
+          break;
+        }
+
+        case "CAM_STATE": {
+          activeClient.inCam = msg.inCam;
+          roomManager.broadcast(activeRoom, {
+            type: "PARTICIPANTS_UPDATED",
+            participants: roomManager.getParticipants(activeRoom),
+          });
+          break;
+        }
+
+        case "CAM_SIGNAL": {
+          const target = activeRoom.clients.get(msg.targetId);
+          if (!target || target.id === activeClient.id) return;
+          target.send({
+            type: "CAM_SIGNAL",
             fromId: activeClient.id,
             fromName: activeClient.nickname,
             signal: msg.signal,

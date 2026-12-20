@@ -45,6 +45,7 @@ export const ParticipantSchema = z.object({
   localMediaReady: z.boolean().default(false),
   inVoice: z.boolean().default(false),
   isMuted: z.boolean().default(true),
+  inCam: z.boolean().default(false),
 });
 export type Participant = z.infer<typeof ParticipantSchema>;
 
@@ -198,6 +199,15 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     targetId: z.string().min(1).max(64),
     signal: RtcSignalPayloadSchema,
   }),
+  z.object({
+    type: z.literal("CAM_STATE"),
+    inCam: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("CAM_SIGNAL"),
+    targetId: z.string().min(1).max(64),
+    signal: RtcSignalPayloadSchema,
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -282,6 +292,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("VOICE_SIGNAL"),
+    fromId: z.string(),
+    fromName: z.string(),
+    signal: RtcSignalPayloadSchema,
+  }),
+  z.object({
+    type: z.literal("CAM_SIGNAL"),
     fromId: z.string(),
     fromName: z.string(),
     signal: RtcSignalPayloadSchema,
