@@ -272,6 +272,12 @@ export function RoomPage({
   );
   const effectiveCamWidth = Math.min(camOverlayWidth, maxSafeCamWidth);
 
+  const getCamMinY = () => {
+    if (isFullscreen) return 96;
+    if (isScreenActive) return 52;
+    return CAM_OVERLAY_EDGE_PAD;
+  };
+
   const clampCamPos = (x: number, y: number) => {
     const stageEl = videoStageRef.current;
     const overlayEl = camOverlayRef.current;
@@ -279,7 +285,7 @@ export function RoomPage({
     const stageRect = stageEl.getBoundingClientRect();
     const overlayRect = overlayEl.getBoundingClientRect();
     const maxX = Math.max(CAM_OVERLAY_EDGE_PAD, stageRect.width - overlayRect.width - CAM_OVERLAY_EDGE_PAD);
-    const minY = isFullscreen ? 64 : CAM_OVERLAY_EDGE_PAD;
+    const minY = getCamMinY();
     const maxY = Math.max(minY, stageRect.height - overlayRect.height - CAM_OVERLAY_EDGE_PAD);
     return {
       x: Math.min(Math.max(CAM_OVERLAY_EDGE_PAD, x), maxX),
@@ -299,7 +305,7 @@ export function RoomPage({
         if (!overlayEl) return prev;
         const overlayRect = overlayEl.getBoundingClientRect();
         const maxX = Math.max(CAM_OVERLAY_EDGE_PAD, rect.width - overlayRect.width - CAM_OVERLAY_EDGE_PAD);
-        const minY = isFullscreen ? 64 : CAM_OVERLAY_EDGE_PAD;
+        const minY = isFullscreen ? 96 : isScreenActive ? 52 : CAM_OVERLAY_EDGE_PAD;
         const maxY = Math.max(minY, rect.height - overlayRect.height - CAM_OVERLAY_EDGE_PAD);
         return {
           x: Math.min(Math.max(CAM_OVERLAY_EDGE_PAD, prev.x), maxX),
@@ -311,7 +317,7 @@ export function RoomPage({
     const observer = new ResizeObserver(updateSize);
     observer.observe(stageEl);
     return () => observer.disconnect();
-  }, [isFullscreen]);
+  }, [isFullscreen, isScreenActive]);
 
   const handleCamPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const stageEl = videoStageRef.current;
@@ -1233,37 +1239,51 @@ export function RoomPage({
                     Menghubungkan ke layar bersama {screenSharerName ?? "host"}...
                   </p>
                 )}
-                <div className="sr-safe-top absolute top-3 left-3 px-2.5 py-1 rounded-[6px] bg-[var(--overlay-bg)] text-xs text-[#F3F4F6] border border-[var(--border-subtle)]">
-                  Layar bersama: {screenSharerName ?? "Host"}
-                  {isSelfSharing ? " (Anda)" : ""}
-                </div>
               </div>
             )}
 
-            {/* Floating Exit Fullscreen button inside the fullscreen container */}
-            {isFullscreen && (
-              <div className="sr-safe-top absolute top-3 right-3 z-30">
-                <button
-                  type="button"
-                  onClick={() => void handleToggleFullscreen()}
-                  aria-label="Keluar layar penuh"
-                  className="sr-focus min-h-11 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <svg
-                    aria-hidden="true"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+            {/* Unified Top Stage HUD (respects Android status bar & aligns badge with Exit button) */}
+            {(isScreenActive || isFullscreen) && (
+              <div
+                style={
+                  isFullscreen
+                    ? { paddingTop: "calc(max(env(safe-area-inset-top, 0px), 28px) + 12px)" }
+                    : { paddingTop: "12px" }
+                }
+                className="absolute inset-x-0 top-0 z-30 px-3 pb-2 flex items-center justify-between gap-2 pointer-events-none"
+              >
+                {isScreenActive ? (
+                  <div className="pointer-events-auto max-w-[65%] truncate px-3 py-1.5 rounded-[8px] bg-[var(--overlay-bg)] text-xs font-medium text-[#F3F4F6] border border-[var(--border-subtle)] shadow-sm">
+                    Layar bersama: {screenSharerName ?? "Host"}
+                    {isSelfSharing ? " (Anda)" : ""}
+                  </div>
+                ) : (
+                  <span />
+                )}
+
+                {isFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFullscreen()}
+                    aria-label="Keluar layar penuh"
+                    className="pointer-events-auto sr-focus shrink-0 min-h-11 px-3.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6] text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer shadow-sm"
                   >
-                    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-                  </svg>
-                  <span>Keluar</span>
-                </button>
+                    <svg
+                      aria-hidden="true"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                    </svg>
+                    <span>Keluar</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -1342,11 +1362,16 @@ export function RoomPage({
                 style={
                   camPos
                     ? { left: `${camPos.x}px`, top: `${camPos.y}px` }
-                    : undefined
+                    : isFullscreen
+                      ? {
+                          right: "12px",
+                          top: "calc(max(env(safe-area-inset-top, 0px), 28px) + 68px)",
+                        }
+                      : isScreenActive
+                        ? { right: "12px", top: "52px" }
+                        : { right: "12px", top: "12px" }
                 }
-                className={`absolute z-20 flex flex-col gap-2 touch-none ${
-                  camPos ? "" : isFullscreen ? "right-3 top-16" : "right-3 top-3"
-                }`}
+                className="absolute z-20 flex flex-col gap-2 touch-none"
               >
                 {localCamStream && (
                   <FaceCamTile
