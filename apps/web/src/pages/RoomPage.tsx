@@ -296,6 +296,7 @@ export function RoomPage({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
   const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
+  const [fullscreenPlaylistOpen, setFullscreenPlaylistOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const hudHideTimerRef = useRef<number | null>(null);
@@ -330,7 +331,7 @@ export function RoomPage({
       setHudVisible(true);
       return;
     }
-    if (fullscreenChatOpen) {
+    if (fullscreenChatOpen || fullscreenPlaylistOpen) {
       clearHudHideTimer();
       setHudVisible(true);
       return;
@@ -339,7 +340,7 @@ export function RoomPage({
     scheduleHudHide();
     return () => clearHudHideTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFullscreen, fullscreenChatOpen]);
+  }, [isFullscreen, fullscreenChatOpen, fullscreenPlaylistOpen]);
 
   useEffect(() => {
     if (isFullscreen && unreadChatCount > 0) {
@@ -902,6 +903,16 @@ export function RoomPage({
       return;
     }
 
+    const isDuplicate = playlist.some(
+      (item) =>
+        item.media.adapter === parsed.media.adapter &&
+        item.media.mediaId === parsed.media.mediaId
+    );
+    if (isDuplicate) {
+      setMediaError("Video tersebut sudah ada di dalam playlist.");
+      return;
+    }
+
     addToPlaylist(parsed.media);
     setYoutubeUrl("");
     setMediaFeedback(`${parsed.label} ditambahkan ke playlist.`);
@@ -1045,10 +1056,11 @@ export function RoomPage({
   }, [activeTab, theaterMode, isFullscreen, fullscreenChatOpen, setChatTabOpen]);
 
   useEffect(() => {
-    if (!isFullscreen && fullscreenChatOpen) {
-      setFullscreenChatOpen(false);
+    if (!isFullscreen) {
+      if (fullscreenChatOpen) setFullscreenChatOpen(false);
+      if (fullscreenPlaylistOpen) setFullscreenPlaylistOpen(false);
     }
-  }, [isFullscreen, fullscreenChatOpen]);
+  }, [isFullscreen, fullscreenChatOpen, fullscreenPlaylistOpen]);
 
   useEffect(() => {
     return () => {
@@ -1505,6 +1517,38 @@ export function RoomPage({
             </div>
           )}
 
+          {/* Compact media status bar above video so bottom control bar stays flush with chat input */}
+          {(media || isScreenActive) && (
+            <div className="px-3 sm:px-4 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] text-xs text-[var(--text-secondary)] flex items-center justify-between gap-2 shrink-0">
+              <div className="truncate">
+                {isScreenActive ? (
+                  <>
+                    Menampilkan:{" "}
+                    <span className="text-[var(--text-primary)] font-medium">
+                      Layar bersama {screenSharerName ?? "Host"}
+                      {isSelfSharing ? " (Anda)" : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Diputar:{" "}
+                    <span className="text-[var(--text-primary)] font-medium">
+                      {media?.title ?? media?.mediaId}
+                    </span>
+                    {subtitle && (
+                      <span className="ml-2 text-[var(--accent)]">
+                        Subtitle: {subtitle.label}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+              <span className="shrink-0">
+                Mode: {settings.controlMode === "democracy" ? "Demokrasi" : "Host saja"}
+              </span>
+            </div>
+          )}
+
           <div
             ref={videoStageRef}
             onPointerMove={isFullscreen ? revealHud : undefined}
@@ -1562,7 +1606,7 @@ export function RoomPage({
                 onMouseLeave={() => {
                   if (!isFullscreen) return;
                   hudHoveredRef.current = false;
-                  if (!fullscreenChatOpen) scheduleHudHide();
+                  if (!fullscreenChatOpen && !fullscreenPlaylistOpen) scheduleHudHide();
                 }}
                 onPointerDown={() => {
                   if (isFullscreen) revealHud();
@@ -1574,7 +1618,7 @@ export function RoomPage({
                 }
                 className={`absolute inset-x-0 top-0 z-30 px-3 pb-2 flex items-center justify-between gap-2 transition-opacity duration-500 ease-out ${
                   isFullscreen
-                    ? hudVisible || fullscreenChatOpen
+                    ? hudVisible || fullscreenChatOpen || fullscreenPlaylistOpen
                       ? "opacity-100 pointer-events-auto"
                       : "opacity-0 pointer-events-auto"
                     : "opacity-100 pointer-events-none"
@@ -1593,7 +1637,32 @@ export function RoomPage({
                   <div className="pointer-events-auto flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setFullscreenChatOpen((v) => !v)}
+                      onClick={() => {
+                        setFullscreenPlaylistOpen((v) => !v);
+                        setFullscreenChatOpen(false);
+                      }}
+                      aria-label={fullscreenPlaylistOpen ? "Tutup playlist" : "Buka playlist"}
+                      aria-pressed={fullscreenPlaylistOpen}
+                      className={`sr-focus min-h-11 px-3 rounded-[8px] border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
+                        fullscreenPlaylistOpen
+                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                          : "border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6]"
+                      }`}
+                    >
+                      <span>Playlist</span>
+                      {playlist.length > 0 && (
+                        <span className="min-w-5 h-5 px-1 rounded-full bg-white/15 text-[11px] font-semibold inline-flex items-center justify-center">
+                          {playlist.length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFullscreenChatOpen((v) => !v);
+                        setFullscreenPlaylistOpen(false);
+                      }}
                       aria-label={fullscreenChatOpen ? "Tutup obrolan" : "Buka obrolan"}
                       aria-pressed={fullscreenChatOpen}
                       className={`sr-focus min-h-11 px-3 rounded-[8px] border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-sm ${
@@ -1633,6 +1702,94 @@ export function RoomPage({
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Fullscreen / Landscape Overlay Playlist Drawer */}
+            {isFullscreen && fullscreenPlaylistOpen && (
+              <div
+                role="dialog"
+                aria-label="Playlist layar penuh"
+                style={{
+                  paddingTop: "calc(max(env(safe-area-inset-top, 0px), 28px) + 8px)",
+                }}
+                className="absolute top-0 right-0 bottom-0 z-40 w-[min(320px,82vw)] flex flex-col bg-[#0F1115]/90 backdrop-blur-md border-l border-[var(--border-strong)] text-[#F3F4F6]"
+              >
+                <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                  <span className="text-sm font-semibold">Playlist ({playlist.length})</span>
+                  <div className="flex items-center gap-1.5">
+                    {canControl && playlist.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={playNextFromPlaylist}
+                        className="sr-focus min-h-9 px-2.5 rounded-[6px] border border-[var(--accent)] bg-[var(--accent)]/20 text-[11px] font-medium text-[#F6D58E] hover:bg-[var(--accent)]/30 cursor-pointer"
+                      >
+                        Berikutnya
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenPlaylistOpen(false)}
+                      aria-label="Tutup panel playlist"
+                      className="sr-focus min-h-9 px-2.5 rounded-[6px] border border-white/15 bg-white/5 text-xs text-[#F3F4F6] hover:bg-white/10 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2 sr-safe-bottom">
+                  {playlist.length === 0 ? (
+                    <p className="text-xs text-[#A1A1AA] text-center py-6">
+                      Playlist kosong. Tambahkan video lewat tab Media.
+                    </p>
+                  ) : (
+                    playlist.map((item, idx) => {
+                      const isCurrent =
+                        media?.adapter === item.media.adapter &&
+                        media?.mediaId === item.media.mediaId;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                            isCurrent
+                              ? "border-[#E5A93B] bg-[#E5A93B]/15"
+                              : "border-white/10 bg-white/5"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium truncate text-[#F3F4F6]">
+                              {idx + 1}. {item.media.title ?? item.media.mediaId}
+                            </p>
+                            <p className="text-[11px] text-[#9CA3AF] truncate">
+                              {isCurrent ? "Sedang diputar · " : ""}
+                              {item.media.adapter} · {item.addedBy}
+                            </p>
+                          </div>
+                          {canControl && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => playPlaylistItem(item.id)}
+                                className="sr-focus min-h-8 px-2 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-[11px] font-medium text-[#F3F4F6] cursor-pointer"
+                              >
+                                {isCurrent ? "Ulang" : "Putar"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeFromPlaylist(item.id)}
+                                aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
+                                className="sr-focus min-h-8 min-w-8 rounded border border-red-500/40 bg-red-500/15 text-red-300 text-xs font-semibold cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
 
@@ -2090,38 +2247,6 @@ export function RoomPage({
               </div>
             </div>
           </div>
-
-          {/* Media status summary below controls on desktop */}
-          {(media || isScreenActive) && (
-            <div className="px-4 py-3 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
-              <div className="truncate">
-                {isScreenActive ? (
-                  <>
-                    Menampilkan:{" "}
-                    <span className="text-[var(--text-primary)] font-medium">
-                      Layar bersama {screenSharerName ?? "Host"}
-                      {isSelfSharing ? " (Anda)" : ""}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    Diputar:{" "}
-                    <span className="text-[var(--text-primary)] font-medium">
-                      {media?.title ?? media?.mediaId}
-                    </span>
-                    {subtitle && (
-                      <span className="ml-2 text-[var(--accent)]">
-                        Subtitle: {subtitle.label}
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-              <span>
-                Mode: {settings.controlMode === "democracy" ? "Demokrasi" : "Host saja"}
-              </span>
-            </div>
-          )}
         </section>
 
         {/* Right / Bottom Sidebar with Connected Tabs (R-58) */}
@@ -2539,41 +2664,51 @@ export function RoomPage({
                     </p>
                   ) : (
                     <ul className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                      {playlist.map((item, idx) => (
-                        <li
-                          key={item.id}
-                          className="rounded-lg border border-[var(--border)] bg-[var(--surface-card)] px-2.5 py-2 flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-medium truncate text-[var(--text-primary)]">
-                              {idx + 1}. {item.media.title ?? item.media.mediaId}
-                            </p>
-                            <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                              {item.media.adapter} · oleh {item.addedBy}
-                            </p>
-                          </div>
-                          {canControl && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => playPlaylistItem(item.id)}
-                                aria-label={`Putar ${item.media.title ?? item.media.mediaId}`}
-                                className="sr-focus min-h-8 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-[11px] font-medium cursor-pointer"
-                              >
-                                Putar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => removeFromPlaylist(item.id)}
-                                aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
-                                className="sr-focus min-h-8 min-w-8 rounded border border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)] text-xs font-semibold cursor-pointer"
-                              >
-                                ×
-                              </button>
+                      {playlist.map((item, idx) => {
+                        const isCurrent =
+                          media?.adapter === item.media.adapter &&
+                          media?.mediaId === item.media.mediaId;
+                        return (
+                          <li
+                            key={item.id}
+                            className={`rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                              isCurrent
+                                ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                                : "border-[var(--border)] bg-[var(--surface-card)]"
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium truncate text-[var(--text-primary)]">
+                                {idx + 1}. {item.media.title ?? item.media.mediaId}
+                              </p>
+                              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                                {isCurrent ? "Sedang diputar · " : ""}
+                                {item.media.adapter} · oleh {item.addedBy}
+                              </p>
                             </div>
-                          )}
-                        </li>
-                      ))}
+                            {canControl && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => playPlaylistItem(item.id)}
+                                  aria-label={`Putar ${item.media.title ?? item.media.mediaId}`}
+                                  className="sr-focus min-h-8 px-2 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-[11px] font-medium cursor-pointer"
+                                >
+                                  {isCurrent ? "Ulang" : "Putar"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeFromPlaylist(item.id)}
+                                  aria-label={`Hapus ${item.media.title ?? item.media.mediaId}`}
+                                  className="sr-focus min-h-8 min-w-8 rounded border border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)] text-xs font-semibold cursor-pointer"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

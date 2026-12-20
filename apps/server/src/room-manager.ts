@@ -448,8 +448,20 @@ export class RoomManager {
     return sysMsg;
   }
 
-  addPlaylistItem(room: Room, media: MediaDescriptor, actor: ConnectedClient): PlaylistItem | null {
-    if (room.playlist.length >= MAX_PLAYLIST_ITEMS) return null;
+  addPlaylistItem(
+    room: Room,
+    media: MediaDescriptor,
+    actor: ConnectedClient
+  ): { item: PlaylistItem } | { error: string } {
+    const duplicate = room.playlist.some(
+      (existing) => existing.media.adapter === media.adapter && existing.media.mediaId === media.mediaId
+    );
+    if (duplicate) {
+      return { error: "Video tersebut sudah ada di dalam playlist." };
+    }
+    if (room.playlist.length >= MAX_PLAYLIST_ITEMS) {
+      return { error: "Playlist penuh (maksimal 50 video)." };
+    }
     const item: PlaylistItem = {
       id: nanoid(10),
       media,
@@ -457,7 +469,7 @@ export class RoomManager {
       addedAt: Date.now(),
     };
     room.playlist.push(item);
-    return item;
+    return { item };
   }
 
   removePlaylistItem(room: Room, itemId: string): boolean {
@@ -467,12 +479,22 @@ export class RoomManager {
     return true;
   }
 
-  takePlaylistItem(room: Room, itemId?: string): PlaylistItem | null {
+  getPlaylistItem(room: Room, itemId?: string): PlaylistItem | null {
     if (room.playlist.length === 0) return null;
-    const idx = itemId ? room.playlist.findIndex((i) => i.id === itemId) : 0;
-    if (idx === -1) return null;
-    const [item] = room.playlist.splice(idx, 1);
-    return item ?? null;
+    if (itemId) {
+      return room.playlist.find((i) => i.id === itemId) ?? null;
+    }
+    const currentMedia = room.media;
+    if (currentMedia) {
+      const curIdx = room.playlist.findIndex(
+        (i) => i.media.adapter === currentMedia.adapter && i.media.mediaId === currentMedia.mediaId
+      );
+      if (curIdx !== -1) {
+        const nextIdx = (curIdx + 1) % room.playlist.length;
+        return room.playlist[nextIdx] ?? null;
+      }
+    }
+    return room.playlist[0] ?? null;
   }
 
   broadcastSyncState(room: Room, actor?: ConnectedClient): void {

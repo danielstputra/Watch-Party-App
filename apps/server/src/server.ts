@@ -640,12 +640,12 @@ export async function createServer(config: ServerConfig = {}) {
             });
             return;
           }
-          const added = roomManager.addPlaylistItem(activeRoom, msg.media, activeClient);
-          if (!added) {
+          const result = roomManager.addPlaylistItem(activeRoom, msg.media, activeClient);
+          if ("error" in result) {
             sendJson(ws, {
               type: "ERROR",
               code: "INVALID_PAYLOAD",
-              message: "Playlist penuh (maksimal 50 video).",
+              message: result.error,
             });
             return;
           }
@@ -678,7 +678,7 @@ export async function createServer(config: ServerConfig = {}) {
             });
             return;
           }
-          const nextItem = roomManager.takePlaylistItem(
+          const nextItem = roomManager.getPlaylistItem(
             activeRoom,
             msg.type === "PLAYLIST_PLAY_ITEM" ? msg.itemId : undefined
           );
@@ -692,7 +692,6 @@ export async function createServer(config: ServerConfig = {}) {
             playbackRate: 1.0,
           };
           activeRoom.version += 1;
-          roomManager.broadcastPlaylist(activeRoom);
           roomManager.broadcastSyncState(activeRoom, activeClient);
           const sysMsg = roomManager.pushSystemMessage(
             activeRoom,
