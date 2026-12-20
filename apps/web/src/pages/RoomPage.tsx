@@ -853,6 +853,7 @@ export function RoomPage({
 
   const typingStopTimerRef = useRef<number | null>(null);
   const typingActiveRef = useRef(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const handleChatInputChange = (val: string) => {
     setChatInput(val);
@@ -890,6 +891,11 @@ export function RoomPage({
   }, []);
 
   const typingNames = Object.values(typingUsers);
+
+  useEffect(() => {
+    if (activeTab !== "chat" || theaterMode) return;
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, activeTab, theaterMode, typingNames.length]);
 
   const handleCopyLink = async () => {
     const url = `${window.location.origin}/room/${roomId}`;
@@ -1791,6 +1797,7 @@ export function RoomPage({
                       );
                     })
                   )}
+                  <div ref={chatEndRef} aria-hidden="true" />
                 </div>
 
                 {typingNames.length > 0 && (
