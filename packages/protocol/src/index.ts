@@ -14,7 +14,7 @@ export type ReactionEmoji = z.infer<typeof ReactionEmojiSchema>;
 export const ControlModeSchema = z.enum(["host-only", "democracy"]);
 export type ControlMode = z.infer<typeof ControlModeSchema>;
 
-export const AdapterTypeSchema = z.enum(["youtube", "local-file"]);
+export const AdapterTypeSchema = z.enum(["youtube", "local-file", "direct-url", "vimeo"]);
 export type AdapterType = z.infer<typeof AdapterTypeSchema>;
 
 export const MediaDescriptorSchema = z.object({

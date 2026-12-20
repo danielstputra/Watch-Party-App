@@ -3,6 +3,7 @@ import { Button, ConnectedTabs, ToggleSwitch } from "@syncroom/ui";
 import type { ControlMode } from "@syncroom/protocol";
 import { createRoomApi, loadNickname, saveHostToken, saveNickname, type ThemeMode } from "../lib/api.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
+import { QrScannerModal } from "../components/QrScannerModal.js";
 
 export interface LandingPageProps {
   theme: ThemeMode;
@@ -18,6 +19,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   const [controlMode, setControlMode] = useState<ControlMode>("host-only");
   const [joinCode, setJoinCode] = useState("");
   const [joinPin, setJoinPin] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,9 +84,23 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     onEnterRoom(roomId, cleanName, trimmedPin || undefined);
   };
 
+  const handleQrDetected = (rawValue: string) => {
+    setScanOpen(false);
+    setError(null);
+    const urlMatch = rawValue.match(/\/room\/([a-zA-Z0-9_-]+)/);
+    const extracted = urlMatch?.[1] ?? rawValue.trim();
+    setJoinCode(extracted);
+
+    const cleanName = nickname.trim();
+    if (cleanName && /^[a-zA-Z0-9_-]{4,32}$/.test(extracted)) {
+      saveNickname(cleanName);
+      onEnterRoom(extracted, cleanName, joinPin.trim() || undefined);
+    }
+  };
+
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="max-w-5xl mx-auto px-4 min-h-16 py-2.5 flex items-center justify-between gap-4">
           <a
             href="/"
@@ -256,14 +272,24 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
                     <label htmlFor="join-code" className="block text-[13px] font-medium">
                       Kode atau tautan ruang
                     </label>
-                    <input
-                      id="join-code"
-                      type="text"
-                      value={joinCode}
-                      onChange={(e) => setJoinCode(e.target.value)}
-                      placeholder="Tempel tautan atau kode ruang"
-                      className="sr-input w-full px-3.5 text-sm font-mono-time"
-                    />
+                    <div className="flex gap-2">
+                      <input
+                        id="join-code"
+                        type="text"
+                        value={joinCode}
+                        onChange={(e) => setJoinCode(e.target.value)}
+                        placeholder="Tempel tautan atau kode ruang"
+                        className="sr-input flex-1 min-w-0 px-3.5 text-sm font-mono-time"
+                      />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setScanOpen(true)}
+                        aria-label="Scan QR Code ruang"
+                      >
+                        Scan QR
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="space-y-1.5">
@@ -301,12 +327,17 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
         </div>
       </main>
 
-      <footer className="w-full border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      <footer className="sr-safe-bottom w-full border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-1 text-xs text-[var(--text-secondary)]">
           <span>SyncRoom v1.0</span>
           <span>Ruang sementara. Data terhapus otomatis saat semua peserta keluar.</span>
         </div>
       </footer>
+      <QrScannerModal
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetected={handleQrDetected}
+      />
     </div>
   );
 }

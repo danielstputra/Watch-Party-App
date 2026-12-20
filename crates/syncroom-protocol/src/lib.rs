@@ -26,6 +26,8 @@ impl Default for ControlMode {
 pub enum AdapterType {
     Youtube,
     LocalFile,
+    DirectUrl,
+    Vimeo,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,11 +1,17 @@
 import { describe, it, expect } from "vitest";
 import {
   extractYouTubeVideoId,
+  extractVimeoVideoId,
+  isDirectVideoUrl,
+  isHlsUrl,
   convertSrtToVtt,
   checkDurationMismatch,
   detectCodecWarning,
   isSupportedSubtitleFileName,
   YouTubeAdapter,
+  VimeoAdapter,
+  DirectUrlAdapter,
+  OPEN_MOVIES_CATALOG,
 } from "./index.js";
 
 describe("@syncroom/adapters", () => {
@@ -54,5 +60,28 @@ Subtitle tersinkron.`;
     expect(isSupportedSubtitleFileName("sub.srt")).toBe(true);
     expect(isSupportedSubtitleFileName("sub.VTT")).toBe(true);
     expect(isSupportedSubtitleFileName("sub.txt")).toBe(false);
+  });
+
+  it("extracts Vimeo IDs and recognizes Vimeo URLs only", () => {
+    expect(extractVimeoVideoId("https://vimeo.com/123456789")).toBe("123456789");
+    expect(extractVimeoVideoId("https://player.vimeo.com/video/987654321")).toBe("987654321");
+    expect(extractVimeoVideoId("https://youtu.be/dQw4w9WgXcQ")).toBeNull();
+
+    const adapter = new VimeoAdapter();
+    expect(adapter.canHandle("https://vimeo.com/123456789")).toBe(true);
+    expect(adapter.canHandle("https://example.com/file.mp4")).toBe(false);
+  });
+
+  it("recognizes Direct Video and HLS (.m3u8) URLs", () => {
+    expect(isDirectVideoUrl("https://cdn.example.com/movie.mp4")).toBe(true);
+    expect(isDirectVideoUrl("https://cdn.example.com/stream/index.m3u8?token=abc")).toBe(true);
+    expect(isDirectVideoUrl("https://cdn.example.com/page.html")).toBe(false);
+    expect(isHlsUrl("https://cdn.example.com/live/master.m3u8")).toBe(true);
+    expect(isHlsUrl("https://cdn.example.com/video.mp4")).toBe(false);
+
+    const adapter = new DirectUrlAdapter();
+    expect(adapter.canHandle("https://cdn.example.com/video.webm")).toBe(true);
+    expect(adapter.canHandle("https://vimeo.com/123456789")).toBe(false);
+    expect(OPEN_MOVIES_CATALOG.length).toBeGreaterThanOrEqual(3);
   });
 });

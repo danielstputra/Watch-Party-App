@@ -137,6 +137,14 @@
   outline-offset: 2px;
 }
 
+.sr-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.sr-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;

@@ -4,16 +4,23 @@ import {
   type ReactionEmoji,
 } from "@syncroom/protocol";
 import {
+  DirectUrlAdapter,
   LocalFileAdapter,
+  OPEN_MOVIES_CATALOG,
+  VimeoAdapter,
   YouTubeAdapter,
   checkDurationMismatch,
   computeLocalFileFingerprint,
   convertSrtToVtt,
   detectCodecWarning,
+  extractVimeoVideoId,
   extractYouTubeVideoId,
+  isDirectVideoUrl,
+  isHlsUrl,
   isSubtitleWithinLimit,
   isSupportedSubtitleFileName,
   type MediaAdapter,
+  type OpenMovieItem,
 } from "@syncroom/adapters";
 import { formatTimecode } from "@syncroom/sync-engine";
 import { Button, ConnectedTabs, FloatingReactions, ToggleSwitch } from "@syncroom/ui";
@@ -192,6 +199,20 @@ export function RoomPage({
     ) {
       return;
     }
+    if (
+      media.adapter === "vimeo" &&
+      adapterRef.current instanceof VimeoAdapter &&
+      adapterRef.current.getVideoId() === media.mediaId
+    ) {
+      return;
+    }
+    if (
+      media.adapter === "direct-url" &&
+      adapterRef.current instanceof DirectUrlAdapter &&
+      adapterRef.current.getUrl() === media.mediaId
+    ) {
+      return;
+    }
     if (media.adapter === "local-file" && adapterRef.current instanceof LocalFileAdapter) {
       return;
     }
@@ -209,6 +230,10 @@ export function RoomPage({
     let newAdapter: MediaAdapter;
     if (media.adapter === "youtube") {
       newAdapter = new YouTubeAdapter(media.mediaId);
+    } else if (media.adapter === "vimeo") {
+      newAdapter = new VimeoAdapter(media.mediaId);
+    } else if (media.adapter === "direct-url") {
+      newAdapter = new DirectUrlAdapter(media.mediaId);
     } else {
       newAdapter = new LocalFileAdapter(localFileRef.current);
     }
@@ -258,7 +283,7 @@ export function RoomPage({
     newAdapter
       .mount(container)
       .then(() => {
-        if (media.adapter === "youtube") {
+        if (media.adapter !== "local-file") {
           setLocalReady(true);
           const currentSubtitle = useRoomStore.getState().subtitle;
           if (currentSubtitle) {
@@ -369,20 +394,62 @@ export function RoomPage({
     setMediaError(null);
     setMediaFeedback(null);
 
-    const videoId = extractYouTubeVideoId(youtubeUrl);
-    if (!videoId) {
-      setMediaError("Tautan YouTube tidak dikenali. Gunakan tautan watch, youtu.be, atau shorts.");
+    const rawUrl = youtubeUrl.trim();
+    const ytId = extractYouTubeVideoId(rawUrl);
+    if (ytId) {
+      sendMedia({
+        adapter: "youtube",
+        mediaId: ytId,
+        title: `YouTube (${ytId})`,
+        durationSec: 0,
+      });
+      setYoutubeUrl("");
+      setMediaFeedback("Video YouTube dimuat untuk seluruh peserta.");
       return;
     }
 
+    const vimeoId = extractVimeoVideoId(rawUrl);
+    if (vimeoId) {
+      sendMedia({
+        adapter: "vimeo",
+        mediaId: vimeoId,
+        title: `Vimeo (${vimeoId})`,
+        durationSec: 0,
+      });
+      setYoutubeUrl("");
+      setMediaFeedback("Video Vimeo dimuat untuk seluruh peserta.");
+      return;
+    }
+
+    if (isDirectVideoUrl(rawUrl)) {
+      const label = isHlsUrl(rawUrl) ? "Stream HLS" : "Video URL";
+      const filePart = rawUrl.split("/").pop()?.split("?")[0] ?? label;
+      sendMedia({
+        adapter: "direct-url",
+        mediaId: rawUrl,
+        title: filePart.slice(0, 80) || label,
+        durationSec: 0,
+      });
+      setYoutubeUrl("");
+      setMediaFeedback(`${label} dimuat untuk seluruh peserta.`);
+      return;
+    }
+
+    setMediaError(
+      "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
+    );
+  };
+
+  const handleLoadOpenMovie = (movie: OpenMovieItem) => {
+    if (!canControl) return;
+    setMediaError(null);
     sendMedia({
-      adapter: "youtube",
-      mediaId: videoId,
-      title: `YouTube (${videoId})`,
+      adapter: "direct-url",
+      mediaId: movie.url,
+      title: `${movie.title} (${movie.year})`,
       durationSec: 0,
     });
-    setYoutubeUrl("");
-    setMediaFeedback("Video YouTube dimuat untuk seluruh peserta.");
+    setMediaFeedback(`Memutar film terbuka: ${movie.title}`);
   };
 
   const handleSelectLocalFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -611,7 +678,7 @@ export function RoomPage({
   ) {
     return (
       <div className="min-h-dvh flex flex-col bg-[var(--canvas)] text-[var(--text-primary)]">
-        <header className="w-full border-b border-[var(--border)] bg-[var(--surface-panel)]">
+        <header className="sr-safe-top w-full border-b border-[var(--border)] bg-[var(--surface-panel)]">
           <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
             <a
               href="/"
@@ -719,7 +786,7 @@ export function RoomPage({
 
   return (
     <div className="min-h-dvh flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <header className="w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+      <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-4 min-h-16 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
@@ -782,7 +849,7 @@ export function RoomPage({
       </header>
 
       <main
-        className={`flex-1 w-full max-w-[1600px] mx-auto grid grid-cols-1 ${
+        className={`flex-1 w-full max-w-[1600px] mx-auto grid grid-cols-1 grid-rows-[auto_1fr] lg:grid-rows-1 ${
           theaterMode ? "" : "lg:grid-cols-[1fr_320px]"
         } min-h-0`}
       >
@@ -839,13 +906,40 @@ export function RoomPage({
           >
             <div ref={playerContainerRef} className="w-full h-full" />
 
+            {/* Floating Exit Fullscreen button inside the fullscreen container */}
+            {isFullscreen && (
+              <div className="sr-safe-top absolute top-3 right-3 z-30">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFullscreen()}
+                  aria-label="Keluar layar penuh"
+                  className="sr-focus min-h-11 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--overlay-bg)] text-[#F3F4F6] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+                  </svg>
+                  <span>Keluar</span>
+                </button>
+              </div>
+            )}
+
             {/* Honest Empty State when no media is loaded yet */}
             {!media && (
               <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-[#0B0C0F] text-[#F4F4F5]">
                 <h1 className="text-lg sm:text-xl font-semibold">Belum ada video dipilih</h1>
                 <p className="text-sm text-[#A1A1AA] mt-2 max-w-md">
                   {canControl
-                    ? "Buka tab Media untuk menempel tautan YouTube atau memilih file film lokal dari perangkat Anda."
+                    ? "Buka tab Media untuk menempel tautan YouTube, Vimeo, stream langsung, atau memilih file film lokal."
                     : "Menunggu host memilih video YouTube atau file lokal untuk mulai menonton."}
                 </p>
                 {canControl && (
@@ -853,7 +947,12 @@ export function RoomPage({
                     variant="primary"
                     size="sm"
                     className="mt-5"
-                    onClick={() => setActiveTab("media")}
+                    onClick={() => {
+                      if (document.fullscreenElement) {
+                        void document.exitFullscreen().catch(() => undefined);
+                      }
+                      setActiveTab("media");
+                    }}
                   >
                     Pilih Video
                   </Button>
@@ -966,51 +1065,55 @@ export function RoomPage({
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 max-w-full py-0.5">
-              {ALLOWED_REACTIONS.slice(0, 6).map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => handleReactionClick(emoji)}
-                  aria-label={`Kirim reaksi ${emoji}`}
-                  className="sr-focus min-h-11 min-w-11 rounded-lg border border-transparent hover:border-[var(--border)] hover:bg-[var(--surface-hover)] flex items-center justify-center text-lg cursor-pointer shrink-0 transition-colors"
-                >
-                  {emoji}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full sm:w-auto py-0.5">
+              <div className="flex items-center gap-0.5 sm:gap-1">
+                {ALLOWED_REACTIONS.slice(0, 6).map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => handleReactionClick(emoji)}
+                    aria-label={`Kirim reaksi ${emoji}`}
+                    className="sr-focus min-h-11 min-w-11 rounded-[6px] border border-transparent hover:border-[var(--border)] hover:bg-[var(--surface-hover)] flex items-center justify-center text-lg cursor-pointer shrink-0 transition-colors"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
 
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowFloatingChat((v) => !v)}
-                aria-pressed={showFloatingChat}
-              >
-                <span className="sm:hidden">{showFloatingChat ? "Overlay: On" : "Overlay: Off"}</span>
-                <span className="hidden sm:inline">
-                  {showFloatingChat ? "Sembunyikan Overlay" : "Tampilkan Overlay"}
-                </span>
-              </Button>
-
-              <Button
-                variant="secondary"
-                size="icon"
-                onClick={handleToggleFullscreen}
-                aria-label={isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
-              >
-                <svg
-                  aria-hidden="true"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              <div className="flex items-center gap-1.5 ml-auto">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowFloatingChat((v) => !v)}
+                  aria-pressed={showFloatingChat}
                 >
-                  <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-                </svg>
-              </Button>
+                  <span className="sm:hidden">{showFloatingChat ? "Overlay: On" : "Overlay: Off"}</span>
+                  <span className="hidden sm:inline">
+                    {showFloatingChat ? "Sembunyikan Overlay" : "Tampilkan Overlay"}
+                  </span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={handleToggleFullscreen}
+                  aria-label={isFullscreen ? "Keluar layar penuh" : "Layar penuh"}
+                >
+                  <svg
+                    aria-hidden="true"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                  </svg>
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -1087,7 +1190,7 @@ export function RoomPage({
 
                 <form
                   onSubmit={handleChatSubmit}
-                  className="p-3 border-t border-[var(--border)] bg-[var(--surface-card)] flex gap-2"
+                  className="sr-safe-bottom p-3 border-t border-[var(--border)] bg-[var(--surface-card)] flex gap-2"
                 >
                   <label htmlFor="chat-input" className="sr-only">
                     Tulis pesan obrolan
@@ -1203,7 +1306,7 @@ export function RoomPage({
 
                 <form onSubmit={handleLoadYouTube} className="space-y-2.5">
                   <label htmlFor="youtube-url-input" className="block text-sm font-semibold">
-                    Tautan YouTube
+                    Tautan YouTube, Vimeo, atau Stream (.mp4 / .m3u8)
                   </label>
                   <input
                     id="youtube-url-input"
@@ -1211,7 +1314,7 @@ export function RoomPage({
                     value={youtubeUrl}
                     onChange={(e) => setYoutubeUrl(e.target.value)}
                     disabled={!canControl}
-                    placeholder="https://www.youtube.com/watch?v=..."
+                    placeholder="https://... (YouTube, Vimeo, MP4, atau HLS)"
                     className="sr-input w-full px-3 text-sm"
                   />
                   <Button
@@ -1221,9 +1324,40 @@ export function RoomPage({
                     className="w-full"
                     disabled={!canControl}
                   >
-                    Muat YouTube
+                    Muat Video
                   </Button>
                 </form>
+
+                <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+                  <h2 className="text-sm font-semibold">Katalog Film Terbuka (CC)</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Film pendek berlisensi Creative Commons dari Blender Foundation untuk uji
+                    sinkronisasi instan.
+                  </p>
+                  <div className="space-y-2">
+                    {OPEN_MOVIES_CATALOG.map((movie) => (
+                      <button
+                        key={movie.id}
+                        type="button"
+                        disabled={!canControl}
+                        onClick={() => handleLoadOpenMovie(movie)}
+                        className="sr-focus w-full min-h-11 px-3 py-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer text-left flex items-center justify-between gap-2 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            {movie.title} ({movie.year})
+                          </div>
+                          <div className="text-xs text-[var(--text-secondary)] truncate">
+                            {movie.license}
+                          </div>
+                        </div>
+                        <span className="font-mono-time text-xs text-[var(--text-secondary)] shrink-0">
+                          {movie.durationLabel}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
                   <h2 className="text-sm font-semibold">File Video Lokal</h2>
