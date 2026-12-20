@@ -70,3 +70,22 @@ Sebelum melaporkan tugas selesai, pastikan agen telah memverifikasi:
 2. Perubahan pada `packages/protocol` telah disinkronkan di `apps/server` dan `apps/web`.
 3. Perubahan pada `packages/sync-engine` disertai *unit test* Vitest (termasuk kasus tepi: *drift* < 150 ms, *soft sync*, *hard seek*, dan `isPlaying = false`).
 4. Tidak ada *console.log* yang tertinggal di kode produksi (gunakan *logger* terstruktur di server).
+
+---
+
+## 6. Aturan Rilis & Sinkronisasi Versi Web + APK (WAJIB)
+
+Setiap kali ada pembaruan kode/fitur/perbaikan pada aplikasi (`apps/web`, `apps/mobile`, `apps/server`, atau `packages/*`):
+
+1. **AI Agent wajib menjalankan bump versi otomatis** menggunakan `pnpm version:bump` (menaikkan `APP_VERSION`, `package.json`, `appVersionCode`, dan `appVersionName` secara serentak).
+2. **Web & APK harus selalu dirilis pada versi yang sama** — jangan pernah merilis perubahan di Web tanpa memperbarui APK.
+3. **Commit, tag, dan push otomatis**:
+   ```bash
+   git add <file-perubahan> packages/protocol/src/index.ts package.json apps/mobile/android/app/build.gradle
+   git commit -m "<tipe>(<scope>): <deskripsi> (vX.Y.Z)"
+   git tag vX.Y.Z
+   git push origin main
+   git push origin vX.Y.Z
+   ```
+4. Push tag `vX.Y.Z` otomatis memicu `.github/workflows/release.yml` untuk membangun `LDR-Room-vX.Y.Z.apk` dengan `versionCode` monotonik lebih tinggi dan menerbitkan GitHub Release sehingga popup auto-update muncul baik di **Web** maupun **APK Android**.
+5. Perubahan khusus dokumentasi (`docs/*.md`) tanpa perubahan kode aplikasi tidak perlu menaikkan versi APK.
