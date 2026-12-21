@@ -77,6 +77,32 @@ async function publishTunnelUrlToGist(url) {
   }
 }
 
+const RESERVED_TRYCF_SUBDOMAINS = new Set([
+  "api",
+  "www",
+  "update",
+  "developers",
+  "argotunnel",
+  "docs",
+  "login",
+  "dash",
+  "billing",
+  "support",
+  "status",
+]);
+
+function extractValidTunnelUrl(text) {
+  const re = /https:\/\/([a-z0-9-]+)\.trycloudflare\.com(?![a-z0-9.-])/gi;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    const sub = (match[1] ?? "").toLowerCase();
+    if (sub && !RESERVED_TRYCF_SUBDOMAINS.has(sub)) {
+      return match[0];
+    }
+  }
+  return null;
+}
+
 function startCloudflared() {
   if (shuttingDown) return;
   const proc = spawn(
@@ -92,9 +118,9 @@ function startCloudflared() {
 
   const handleOutput = (chunk) => {
     const text = chunk.toString();
-    const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-    if (match && match[0] !== currentTunnelUrl) {
-      currentTunnelUrl = match[0];
+    const validUrl = extractValidTunnelUrl(text);
+    if (validUrl && validUrl !== currentTunnelUrl) {
+      currentTunnelUrl = validUrl;
       process.stdout.write(
         `\n============================================================\n` +
           `  LDR Room Tunnel Aktif!\n` +

@@ -10,6 +10,7 @@ import {
   getApiBaseUrl,
   getSavedDiscoveryUrl,
   getSavedServerUrl,
+  isInvalidTryCloudflareUrl,
   loadNickname,
   saveDiscoveryUrl,
   saveHostToken,
@@ -121,6 +122,12 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     }
 
     const rawCode = joinCode.trim();
+    if (isInvalidTryCloudflareUrl(rawCode)) {
+      setError(
+        "Tautan ini menggunakan subdomain sistem (api.trycloudflare.com), bukan tunnel ruang. Minta host memperbarui APK ke versi terbaru lalu buat ulang ruang."
+      );
+      return;
+    }
     const detectedOrigin = extractOriginFromRoomLink(rawCode);
     if (detectedOrigin) {
       clearPublicShareUrl();
@@ -412,18 +419,39 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
                         type="text"
                         value={joinCode}
                         onChange={(e) => setJoinCode(e.target.value)}
-                        placeholder="Tempel tautan atau kode ruang"
+                        placeholder="https://xxxx.trycloudflare.com/room/KODE atau KODE"
                         className="sr-input flex-1 min-w-0 px-3.5 text-sm font-mono-time"
                       />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const clip = await navigator.clipboard.readText();
+                            if (clip.trim()) {
+                              setJoinCode(clip.trim());
+                              setError(null);
+                            }
+                          } catch {
+                            setError("Izin clipboard ditolak. Tempel manual pada kolom di atas.");
+                          }
+                        }}
+                        aria-label="Tempel tautan dari clipboard"
+                      >
+                        Tempel
+                      </Button>
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() => setScanOpen(true)}
                         aria-label="Scan QR Code ruang"
                       >
-                        Scan QR
+                        QR
                       </Button>
                     </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Tempel tautan lengkap dari host (misal <span className="font-mono-time">https://nama.trycloudflare.com/room/KODE</span>) — alamat server otomatis terisi.
+                    </p>
                   </div>
 
                   <div className="space-y-1.5">

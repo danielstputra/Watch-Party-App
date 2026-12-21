@@ -69,13 +69,87 @@ export function normalizeServerUrl(raw: string): string | null {
   }
 }
 
+const RESERVED_TRYCF_SUBDOMAINS = new Set([
+  "api",
+  "www",
+  "update",
+  "developers",
+  "argotunnel",
+  "docs",
+  "login",
+  "dash",
+  "billing",
+  "support",
+  "status",
+]);
+
+export function isInvalidTryCloudflareUrl(raw: string): boolean {
+  try {
+    const withProto = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    const parsed = new URL(withProto);
+    const match = parsed.hostname.toLowerCase().match(/^([a-z0-9-]+)\.trycloudflare\.com$/);
+    if (!match) return false;
+    return RESERVED_TRYCF_SUBDOMAINS.has(match[1] ?? "");
+  } catch {
+    return false;
+  }
+}
+
 export function extractOriginFromRoomLink(raw: string): string | null {
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (isInvalidTryCloudflareUrl(parsed.origin)) return null;
     return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export interface ParsedDeepLink {
+  roomId: string;
+  serverOrigin: string | null;
+  pin?: string;
+}
+
+/**
+ * Parses incoming room deep links from Android App Links / custom schemes / shared URLs:
+ * - https://xxxx.trycloudflare.com/room/ROOMID
+ * - ldrroom://room/ROOMID?server=https%3A%2F%2Fxxxx.trycloudflare.com&pin=1234
+ * - syncroom://room/ROOMID?server=...
+ */
+export function parseRoomDeepLink(raw: string): ParsedDeepLink | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const scheme = parsed.protocol.toLowerCase();
+    let roomId: string | null = null;
+    let serverOrigin: string | null = null;
+    const pinParam = parsed.searchParams.get("pin")?.trim();
+    const pin = pinParam && /^\d{4,6}$/.test(pinParam) ? pinParam : undefined;
+
+    if (scheme === "ldrroom:" || scheme === "syncroom:") {
+      if (parsed.hostname.toLowerCase() === "room") {
+        const seg = parsed.pathname.replace(/^\/+/, "").split("/")[0];
+        if (seg) roomId = seg;
+      }
+      const serverParam = parsed.searchParams.get("server");
+      if (serverParam) {
+        serverOrigin = extractOriginFromRoomLink(serverParam);
+      }
+    } else if (scheme === "http:" || scheme === "https:") {
+      const m = parsed.pathname.match(/^\/room\/([a-zA-Z0-9_-]+)/);
+      if (m?.[1]) {
+        roomId = m[1];
+        serverOrigin = extractOriginFromRoomLink(parsed.origin);
+      }
+    }
+
+    if (!roomId || !/^[a-zA-Z0-9_-]{4,32}$/.test(roomId)) return null;
+    return { roomId, serverOrigin, pin };
   } catch {
     return null;
   }

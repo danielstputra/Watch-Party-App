@@ -22,7 +22,25 @@ import java.util.regex.Pattern;
 public final class StandaloneHostManager {
     private static final int LOCAL_PORT = 3001;
     private static final Pattern TRYCLOUDFLARE_RE =
-            Pattern.compile("https://[a-z0-9-]+\\.trycloudflare\\.com", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("https://([a-z0-9-]+)\\.trycloudflare\\.com(?![a-z0-9.-])", Pattern.CASE_INSENSITIVE);
+    private static final java.util.Set<String> RESERVED_SUBDOMAINS = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "api", "www", "update", "developers", "argotunnel",
+                    "docs", "login", "dash", "billing", "support", "status"
+            )
+    );
+
+    static String extractValidTunnelUrl(String line) {
+        if (line == null || line.isEmpty()) return null;
+        Matcher m = TRYCLOUDFLARE_RE.matcher(line);
+        while (m.find()) {
+            String sub = m.group(1);
+            if (sub != null && !RESERVED_SUBDOMAINS.contains(sub.toLowerCase(java.util.Locale.ROOT))) {
+                return m.group(0);
+            }
+        }
+        return null;
+    }
 
     private static final Object LOCK = new Object();
     private static Process serverProcess = null;
@@ -115,9 +133,9 @@ public final class StandaloneHostManager {
                         while ((line = br.readLine()) != null) {
                             lastLine.set(line);
                             if (foundUrl.get() == null) {
-                                Matcher m = TRYCLOUDFLARE_RE.matcher(line);
-                                if (m.find()) {
-                                    foundUrl.set(m.group(0));
+                                String candidate = extractValidTunnelUrl(line);
+                                if (candidate != null) {
+                                    foundUrl.set(candidate);
                                     latch.countDown();
                                 }
                             }

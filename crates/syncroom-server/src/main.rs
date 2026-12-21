@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -806,6 +806,106 @@ async fn handle_socket(socket: WebSocket, store: RoomStore) {
     writer_task.abort();
 }
 
+fn percent_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push_str(&format!("{:02X}", b));
+        }
+    }
+    out
+}
+
+async fn room_deep_link_page(
+    Path(room_id): Path<String>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !is_valid_room_id(&room_id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Html("<!doctype html><html lang=\"id\"><body style=\"background:#0f1115;color:#f3f4f6;font-family:system-ui;padding:32px;text-align:center\"><h2>Kode ruang tidak valid</h2></body></html>".to_string()),
+        );
+    }
+
+    let safe_room_id = sanitize_text(&room_id);
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get("host"))
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:3001");
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_else(|| {
+            if host.contains("trycloudflare.com") {
+                "https"
+            } else {
+                "http"
+            }
+        });
+    let origin = format!("{}://{}", proto, host);
+    let encoded_origin = percent_encode_component(&origin);
+    let share_url = sanitize_text(&format!("{}/room/{}", origin, room_id));
+    let app_uri = format!("ldrroom://room/{}?server={}", safe_room_id, encoded_origin);
+    let intent_uri = format!(
+        "intent://room/{}?server={}#Intent;scheme=ldrroom;package=app.syncroom.mobile;end",
+        safe_room_id, encoded_origin
+    );
+
+    let html = format!(
+        r#"<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gabung Ruang {room} · LDR Room</title>
+  <style>
+    body{{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#f3f4f6;font-family:Inter,system-ui,-apple-system,sans-serif;padding:20px;box-sizing:border-box}}
+    .card{{width:100%;max-width:420px;background:#171a21;border:1px solid #2b313f;border-radius:14px;padding:24px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.45)}}
+    h1{{margin:0 0 8px;font-size:20px}}
+    p{{margin:0 0 18px;font-size:13px;line-height:1.5;color:#a1a8b8}}
+    .code{{display:inline-block;margin-bottom:18px;padding:6px 12px;border-radius:8px;background:#0b0d12;border:1px solid #2b313f;font-family:ui-monospace,monospace;font-size:14px;color:#e5a93b}}
+    .btn{{display:block;width:100%;box-sizing:border-box;min-height:46px;line-height:46px;border-radius:9px;text-decoration:none;font-weight:600;font-size:14px;margin-bottom:10px;border:none;cursor:pointer}}
+    .primary{{background:#e5a93b;color:#0f1115}}
+    .secondary{{background:#20242e;color:#f3f4f6;border:1px solid #3c4457}}
+    .hint{{margin-top:12px;font-size:12px;color:#7a8294}}
+    a.dl{{color:#e5a93b;text-decoration:underline}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Undangan Nonton LDR Room</h1>
+    <p>Ketuk tombol di bawah untuk langsung membuka aplikasi <strong>LDR Room</strong> dan masuk ke ruang.</p>
+    <div class="code">ID Ruang: {room}</div>
+    <a class="btn primary" href="{intent_uri}">Buka di Aplikasi LDR Room</a>
+    <a class="btn secondary" href="{app_uri}">Buka Tautan Langsung (ldrroom://)</a>
+    <button class="btn secondary" type="button" onclick="copyLink(this)">Salin Tautan Ruang</button>
+    <p class="hint">Jika belum punya APK, unduh rilis terbaru di <a class="dl" href="https://github.com/danielstputra/Watch-Party-App/releases/latest">GitHub Releases</a>.<br/>Lalu tempel tautan ini di tab <strong>Gabung Ruang</strong>.</p>
+  </div>
+  <script>
+    function copyLink(btn){{
+      navigator.clipboard?.writeText({share_json}).then(function(){{
+        btn.textContent = "Tautan Disalin!";
+        setTimeout(function(){{ btn.textContent = "Salin Tautan Ruang"; }}, 2000);
+      }}).catch(function(){{}});
+    }}
+    setTimeout(function(){{ window.location.href = {app_json}; }}, 250);
+  </script>
+</body>
+</html>"#,
+        room = safe_room_id,
+        intent_uri = intent_uri,
+        app_uri = app_uri,
+        share_json = serde_json::to_string(&share_url).unwrap_or_else(|_| "\"\"".to_string()),
+        app_json = serde_json::to_string(&app_uri).unwrap_or_else(|_| "\"\"".to_string()),
+    );
+
+    (StatusCode::OK, Html(html))
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -827,6 +927,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/room/{room_id}", get(room_deep_link_page))
         .route("/api/version", get(version_endpoint))
         .route("/api/oembed", get(oembed_endpoint))
         .route("/api/rooms", post(create_room))
