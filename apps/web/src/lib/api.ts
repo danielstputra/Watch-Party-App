@@ -1,5 +1,6 @@
 import {
   CreateRoomResponseSchema,
+  DEFAULT_GITHUB_REPO,
   ReleaseInfoResponseSchema,
   RoomInfoResponseSchema,
   type ControlMode,
@@ -446,9 +447,71 @@ export async function fetchMediaTitleApi(
   }
 }
 
-export async function fetchLatestReleaseApi(): Promise<ReleaseInfoResponse | null> {
+async function fetchReleaseFromGithub(): Promise<ReleaseInfoResponse | null> {
   try {
-    const res = await fetch(`${getApiBaseUrl()}/api/version`, { cache: "no-store" });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(
+      `https://api.github.com/repos/${DEFAULT_GITHUB_REPO}/releases/latest`,
+      {
+        headers: { Accept: "application/vnd.github+json" },
+        cache: "no-store",
+        signal: controller.signal,
+      }
+    );
+    window.clearTimeout(timeout);
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      tag_name?: unknown;
+      name?: unknown;
+      body?: unknown;
+      published_at?: unknown;
+      html_url?: unknown;
+      assets?: Array<{ name?: unknown; browser_download_url?: unknown }>;
+    };
+    if (typeof json.tag_name !== "string") return null;
+    const version = json.tag_name.replace(/^v/i, "");
+    const apk = Array.isArray(json.assets)
+      ? json.assets.find(
+          (a) =>
+            typeof a.name === "string" &&
+            a.name.toLowerCase().endsWith(".apk") &&
+            typeof a.browser_download_url === "string"
+        )
+      : undefined;
+    return {
+      latestVersion: version,
+      releaseName:
+        typeof json.name === "string" && json.name.trim() ? json.name : `LDR Room v${version}`,
+      changelog:
+        typeof json.body === "string" && json.body.trim()
+          ? json.body.trim()
+          : "Perbaikan dan peningkatan performa.",
+      publishedAt: typeof json.published_at === "string" ? json.published_at : null,
+      releaseUrl:
+        typeof json.html_url === "string"
+          ? json.html_url
+          : `https://github.com/${DEFAULT_GITHUB_REPO}/releases`,
+      apkDownloadUrl:
+        apk && typeof apk.browser_download_url === "string" ? apk.browser_download_url : null,
+      source: "github",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks the latest release directly from GitHub (independent of whichever room/tunnel
+ * server the app is connected to), falling back to the configured server's /api/version.
+ */
+export async function fetchLatestReleaseApi(): Promise<ReleaseInfoResponse | null> {
+  const direct = await fetchReleaseFromGithub();
+  if (direct) return direct;
+  try {
+    const base = getApiBaseUrl();
+    if (!base) return null;
+    const res = await fetch(`${base}/api/version`, { cache: "no-store" });
     if (!res.ok) return null;
     const payload = await safeParseJson(res);
     const parsed = ReleaseInfoResponseSchema.safeParse(payload);

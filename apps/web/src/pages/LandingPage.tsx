@@ -24,6 +24,8 @@ import { ThemeToggle } from "../components/ThemeToggle.js";
 import { QrScannerModal } from "../components/QrScannerModal.js";
 import { BrandLogo } from "../components/BrandLogo.js";
 import { isAndroidNativeApp, startNativeStandaloneHost } from "../lib/standalone-host.js";
+import { requestManualUpdateCheck } from "../components/UpdateModal.js";
+import { APP_VERSION } from "@syncroom/protocol";
 
 export interface LandingPageProps {
   theme: ThemeMode;
@@ -491,7 +493,16 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
 
       <footer className="sr-safe-bottom w-full border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <div className="max-w-5xl mx-auto px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-1 text-xs text-[var(--text-secondary)]">
-          <span>LDR Room v1.0</span>
+          <span>LDR Room v{APP_VERSION}</span>
+          {isAndroidNativeApp() && (
+            <button
+              type="button"
+              onClick={requestManualUpdateCheck}
+              className="sr-focus min-h-11 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+            >
+              Cek Pembaruan
+            </button>
+          )}
           <span>Ruang sementara. Data terhapus otomatis saat semua peserta keluar.</span>
         </div>
       </footer>

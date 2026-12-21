@@ -41,6 +41,8 @@ import {
 } from "../lib/api.js";
 import { stopNativeStandaloneHost } from "../lib/standalone-host.js";
 import { ShareModal } from "../components/ShareModal.js";
+import { isNativeAndroidApp, requestManualUpdateCheck } from "../components/UpdateModal.js";
+import { APP_VERSION } from "@syncroom/protocol";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
 import { ContentSafetyOverlay } from "../components/ContentSafetyOverlay.js";
@@ -2872,6 +2874,22 @@ export function RoomPage({
                     label="Auto-Ducking"
                     description="Volume film otomatis mengecil ke 30% saat ada yang berbicara."
                   />
+                </div>
+
+                <div className="pt-4 border-t border-[var(--border)] space-y-2">
+                  <h2 className="text-sm font-semibold">Versi Aplikasi</h2>
+                  <p className="text-xs text-[var(--text-secondary)]">LDR Room v{APP_VERSION}</p>
+                  {isNativeAndroidApp() && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="w-full"
+                      onClick={requestManualUpdateCheck}
+                    >
+                      Cek Pembaruan
+                    </Button>
+                  )}
                 </div>
 
                 {isHost && (

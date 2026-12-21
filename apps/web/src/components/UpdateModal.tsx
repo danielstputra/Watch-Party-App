@@ -5,6 +5,16 @@ import { fetchLatestReleaseApi } from "../lib/api.js";
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const DISMISSED_KEY = "syncroom_dismissed_update";
+export const CHECK_UPDATE_EVENT = "ldr-check-update";
+
+/** Triggers a manual update check from any button (shows result popup). */
+export function requestManualUpdateCheck(): void {
+  window.dispatchEvent(new CustomEvent(CHECK_UPDATE_EVENT));
+}
+
+export function isNativeAndroidApp(): boolean {
+  return getNativeApkUpdater() !== null;
+}
 
 interface CapacitorBridgeWindow extends Window {
   Capacitor?: {
@@ -38,18 +48,38 @@ export function UpdateModal() {
   const [open, setOpen] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [manualNote, setManualNote] = useState<{ title: string; text: string } | null>(null);
 
   useEffect(() => {
     if (!getNativeApkUpdater()) return;
     let cancelled = false;
 
-    const check = async () => {
+    const check = async (manual = false) => {
       const info = await fetchLatestReleaseApi();
-      if (cancelled || !info) return;
-      if (compareSemver(info.latestVersion, APP_VERSION) <= 0) return;
+      if (cancelled) return;
+      if (!info) {
+        if (manual) {
+          setManualNote({
+            title: "Gagal memeriksa pembaruan",
+            text: "Tidak dapat menjangkau GitHub. Pastikan internet aktif lalu coba lagi.",
+          });
+        }
+        return;
+      }
+      if (compareSemver(info.latestVersion, APP_VERSION) <= 0) {
+        if (manual) {
+          setManualNote({
+            title: "Sudah versi terbaru",
+            text: `Anda memakai LDR Room v${APP_VERSION}, versi terbaru yang tersedia.`,
+          });
+        }
+        return;
+      }
 
-      const dismissed = sessionStorage.getItem(DISMISSED_KEY);
-      if (dismissed === info.latestVersion) return;
+      if (!manual) {
+        const dismissed = sessionStorage.getItem(DISMISSED_KEY);
+        if (dismissed === info.latestVersion) return;
+      }
 
       setRelease(info);
       setOpen(true);
@@ -57,9 +87,17 @@ export function UpdateModal() {
 
     void check();
     const timer = window.setInterval(() => void check(), CHECK_INTERVAL_MS);
+    const onManual = () => void check(true);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    window.addEventListener(CHECK_UPDATE_EVENT, onManual);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.removeEventListener(CHECK_UPDATE_EVENT, onManual);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -121,7 +159,22 @@ export function UpdateModal() {
     window.location.replace(url.toString());
   };
 
-  if (!release || !getNativeApkUpdater()) return null;
+  if (!getNativeApkUpdater()) return null;
+
+  const manualModal = (
+    <Modal
+      open={manualNote !== null}
+      onClose={() => setManualNote(null)}
+      title={manualNote?.title ?? ""}
+      description={manualNote?.text ?? ""}
+    >
+      <Button variant="primary" className="w-full" onClick={() => setManualNote(null)}>
+        OK
+      </Button>
+    </Modal>
+  );
+
+  if (!release) return manualModal;
 
   const isAndroidApp = true;
   const changelogLines = release.changelog
@@ -130,6 +183,8 @@ export function UpdateModal() {
     .filter(Boolean);
 
   return (
+    <>
+    {manualModal}
     <Modal
       open={open}
       onClose={handleLater}
@@ -175,5 +230,6 @@ export function UpdateModal() {
         </a>
       </div>
     </Modal>
+    </>
   );
 }
