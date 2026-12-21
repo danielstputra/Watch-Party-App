@@ -12,6 +12,7 @@ const HOST_TOKEN_PREFIX = "syncroom_host_token:";
 const NICKNAME_KEY = "syncroom_nickname";
 const THEME_KEY = "syncroom_theme";
 const SERVER_URL_KEY = "ldrroom_server_url";
+const PUBLIC_SHARE_URL_KEY = "ldrroom_public_share_url";
 const DISCOVERY_URL_KEY = "ldrroom_discovery_url";
 
 export function normalizeServerUrl(raw: string): string | null {
@@ -61,8 +62,38 @@ export function saveServerUrl(raw: string): string | null {
 export function clearSavedServerUrl(): void {
   try {
     localStorage.removeItem(SERVER_URL_KEY);
+    localStorage.removeItem(PUBLIC_SHARE_URL_KEY);
   } catch {
     // Ignore
+  }
+}
+
+export function savePublicShareUrl(raw: string): void {
+  const normalized = normalizeServerUrl(raw);
+  try {
+    if (normalized) {
+      localStorage.setItem(PUBLIC_SHARE_URL_KEY, normalized);
+    } else {
+      localStorage.removeItem(PUBLIC_SHARE_URL_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearPublicShareUrl(): void {
+  try {
+    localStorage.removeItem(PUBLIC_SHARE_URL_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getPublicShareUrl(): string {
+  try {
+    return localStorage.getItem(PUBLIC_SHARE_URL_KEY) ?? "";
+  } catch {
+    return "";
   }
 }
 
@@ -105,6 +136,8 @@ export function getApiBaseUrl(): string {
  * dynamic server/tunnel URL so participants can join immediately from anywhere.
  */
 export function getShareBaseUrl(): string {
+  const publicShare = getPublicShareUrl();
+  if (publicShare) return publicShare.replace(/\/+$/, "");
   const apiBase = getApiBaseUrl();
   if (apiBase) return apiBase;
   return window.location.origin;

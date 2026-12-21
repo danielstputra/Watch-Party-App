@@ -3,6 +3,7 @@ import { Button, ConnectedTabs, Modal, ToggleSwitch } from "@syncroom/ui";
 import type { ControlMode } from "@syncroom/protocol";
 import {
   checkServerHealthApi,
+  clearPublicShareUrl,
   clearSavedServerUrl,
   createRoomApi,
   extractOriginFromRoomLink,
@@ -13,6 +14,7 @@ import {
   saveDiscoveryUrl,
   saveHostToken,
   saveNickname,
+  savePublicShareUrl,
   saveServerUrl,
   syncServerFromDiscoveryApi,
   type ThemeMode,
@@ -76,15 +78,17 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     try {
       saveNickname(cleanName);
 
-      // On Android APK: automatically launch embedded Rust server + Cloudflare Quick Tunnel
-      // so the host gets a fresh dynamic https://*.trycloudflare.com URL with zero manual setup.
+      // On Android APK: automatically launch embedded Rust server + Cloudflare Quick Tunnel.
+      // Host connects directly to local 127.0.0.1:3001 (0ms, zero DNS propagation delay),
+      // while QR Code & Share Links advertise the live public https://*.trycloudflare.com URL.
       if (isAndroidNativeApp()) {
         const hostRes = await startNativeStandaloneHost();
         if (hostRes?.started && hostRes.publicUrl) {
-          saveServerUrl(hostRes.publicUrl);
+          saveServerUrl(hostRes.localUrl ?? "http://127.0.0.1:3001");
+          savePublicShareUrl(hostRes.publicUrl);
           setServerInput(hostRes.publicUrl);
-          setLoadingLabel("Membuat ruang di tunnel baru...");
-        } else if (hostRes && !hostRes.started && !getApiBaseUrl()) {
+          setLoadingLabel("Membuat ruang di server HP...");
+        } else if (hostRes && !hostRes.started) {
           throw new Error(
             hostRes.error ?? "Gagal menyalakan server standalone & tunnel Cloudflare di HP."
           );
@@ -119,6 +123,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     const rawCode = joinCode.trim();
     const detectedOrigin = extractOriginFromRoomLink(rawCode);
     if (detectedOrigin) {
+      clearPublicShareUrl();
       saveServerUrl(detectedOrigin);
       setServerInput(detectedOrigin);
     }
@@ -145,6 +150,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     setError(null);
     const detectedOrigin = extractOriginFromRoomLink(rawValue);
     if (detectedOrigin) {
+      clearPublicShareUrl();
       saveServerUrl(detectedOrigin);
       setServerInput(detectedOrigin);
     }

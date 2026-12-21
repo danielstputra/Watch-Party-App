@@ -28,6 +28,7 @@ import {
   useRoomStore,
 } from "../store/useRoomStore.js";
 import {
+  clearPublicShareUrl,
   fetchMediaTitleApi,
   fetchRoomInfoApi,
   getShareBaseUrl,
@@ -2874,6 +2875,7 @@ export function RoomPage({
             onClick={() => {
               setEndConfirmOpen(false);
               endRoom();
+              clearPublicShareUrl();
               void stopNativeStandaloneHost();
             }}
           >
