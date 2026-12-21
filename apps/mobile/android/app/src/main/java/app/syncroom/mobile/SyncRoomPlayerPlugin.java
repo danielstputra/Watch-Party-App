@@ -231,6 +231,34 @@ public class SyncRoomPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void startStandaloneHost(PluginCall call) {
+        new Thread(() -> {
+            StandaloneHostManager.StartResult res = StandaloneHostManager.start(getContext());
+            JSObject ret = new JSObject();
+            ret.put("started", res.started);
+            if (res.publicUrl != null) ret.put("publicUrl", res.publicUrl);
+            if (res.localUrl != null) ret.put("localUrl", res.localUrl);
+            if (res.error != null) ret.put("error", res.error);
+            call.resolve(ret);
+        }, "ldr-start-standalone").start();
+    }
+
+    @PluginMethod
+    public void stopStandaloneHost(PluginCall call) {
+        StandaloneHostManager.stop();
+        call.resolve(new JSObject().put("stopped", true));
+    }
+
+    @PluginMethod
+    public void getStandaloneHostStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("running", StandaloneHostManager.isRunning());
+        String url = StandaloneHostManager.getActivePublicUrl();
+        if (url != null) ret.put("publicUrl", url);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void setPipEnabled(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
         MainActivity.setPipEnabled(enabled, getActivity());

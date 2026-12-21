@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use syncroom_protocol::{
     ChatMessagePayload, ControlMode, ErrorCode, MediaDescriptor, Participant, PlaybackState,
-    RoomSettings, ServerMessage, SubtitlePayload, SyncStateSnapshot,
+    PlaylistItem, RoomSettings, ServerMessage, SubtitlePayload, SyncStateSnapshot,
 };
 use tokio::sync::{mpsc, RwLock};
 
@@ -16,6 +16,7 @@ pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(5 * 60);
 pub const HOST_DISCONNECT_GRACE: Duration = Duration::from_secs(60);
 pub const MAX_RECENT_MESSAGES: usize = 50;
 pub const MAX_PARTICIPANTS_PER_ROOM: usize = 32;
+pub const MAX_PLAYLIST_ITEMS: usize = 50;
 pub const MAX_ACTIONS_PER_SEC: usize = 5;
 
 pub type ClientTx = mpsc::UnboundedSender<ServerMessage>;
@@ -53,6 +54,9 @@ pub struct ConnectedClient {
     pub joined_at: u64,
     pub local_media_mismatch: bool,
     pub local_media_ready: bool,
+    pub in_voice: bool,
+    pub is_muted: bool,
+    pub in_cam: bool,
     pub tx: ClientTx,
     pub action_timestamps: VecDeque<u64>,
 }
@@ -67,9 +71,9 @@ impl ConnectedClient {
             joined_at: self.joined_at,
             local_media_mismatch: self.local_media_mismatch,
             local_media_ready: self.local_media_ready,
-            in_voice: false,
-            is_muted: true,
-            in_cam: false,
+            in_voice: self.in_voice,
+            is_muted: self.is_muted,
+            in_cam: self.in_cam,
         }
     }
 
@@ -101,6 +105,9 @@ pub struct Room {
     pub playback: PlaybackState,
     pub settings: RoomSettings,
     pub subtitle: Option<SubtitlePayload>,
+    pub playlist: Vec<PlaylistItem>,
+    pub screen_sharer_id: Option<String>,
+    pub screen_sharer_name: Option<String>,
     pub clients: HashMap<String, ConnectedClient>,
     pub recent_messages: VecDeque<ChatMessagePayload>,
     pub empty_since: Option<u64>,
@@ -225,6 +232,9 @@ impl RoomStore {
                 has_pin,
             },
             subtitle: None,
+            playlist: Vec::new(),
+            screen_sharer_id: None,
+            screen_sharer_name: None,
             clients: HashMap::new(),
             recent_messages: VecDeque::with_capacity(MAX_RECENT_MESSAGES),
             empty_since: Some(now_ms()),
@@ -304,6 +314,9 @@ impl RoomStore {
                                     participants,
                                     state: room.snapshot(),
                                     recent_messages: room.recent_messages.iter().cloned().collect(),
+                                    screen_sharer_id: room.screen_sharer_id.clone(),
+                                    screen_sharer_name: room.screen_sharer_name.clone(),
+                                    playlist: room.playlist.clone(),
                                 });
                             }
                         }
@@ -348,6 +361,9 @@ mod tests {
             joined_at: now_ms(),
             local_media_mismatch: false,
             local_media_ready: false,
+            in_voice: false,
+            is_muted: true,
+            in_cam: false,
             tx,
             action_timestamps: VecDeque::new(),
         };

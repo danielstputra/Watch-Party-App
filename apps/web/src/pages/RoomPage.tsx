@@ -30,11 +30,13 @@ import {
 import {
   fetchMediaTitleApi,
   fetchRoomInfoApi,
+  getShareBaseUrl,
   loadHostToken,
   loadNickname,
   saveNickname,
   type ThemeMode,
 } from "../lib/api.js";
+import { stopNativeStandaloneHost } from "../lib/standalone-host.js";
 import { ShareModal } from "../components/ShareModal.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
@@ -1115,7 +1117,7 @@ export function RoomPage({
   }, [messages.length, isFullscreen, fullscreenChatOpen, typingNames.length]);
 
   const handleCopyLink = async () => {
-    const url = `${window.location.origin}/room/${roomId}`;
+    const url = `${getShareBaseUrl()}/room/${roomId}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedLink(true);
@@ -2872,6 +2874,7 @@ export function RoomPage({
             onClick={() => {
               setEndConfirmOpen(false);
               endRoom();
+              void stopNativeStandaloneHost();
             }}
           >
             Ya, Akhiri Siaran

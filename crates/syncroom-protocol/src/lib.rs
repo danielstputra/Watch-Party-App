@@ -46,6 +46,15 @@ pub struct MediaDescriptor {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PlaylistItem {
+    pub id: String,
+    pub media: MediaDescriptor,
+    pub added_by: String,
+    pub added_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlaybackState {
     pub is_playing: bool,
     pub anchor_media_time: f64,
@@ -232,6 +241,15 @@ pub enum ClientMessage {
         target_id: String,
         signal: RtcSignalPayload,
     },
+    #[serde(rename_all = "camelCase")]
+    TypingState { is_typing: bool },
+    #[serde(rename_all = "camelCase")]
+    PlaylistAdd { media: MediaDescriptor },
+    #[serde(rename_all = "camelCase")]
+    PlaylistRemove { item_id: String },
+    #[serde(rename_all = "camelCase")]
+    PlaylistPlayItem { item_id: String },
+    PlaylistNext,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -248,6 +266,11 @@ pub enum ServerMessage {
         participants: Vec<Participant>,
         state: SyncStateSnapshot,
         recent_messages: Vec<ChatMessagePayload>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        screen_sharer_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        screen_sharer_name: Option<String>,
+        playlist: Vec<PlaylistItem>,
     },
     #[serde(rename_all = "camelCase")]
     Pong { client_ts: u64, server_ts: u64 },
@@ -279,6 +302,40 @@ pub enum ServerMessage {
         emoji: String,
         timestamp: u64,
     },
+    #[serde(rename_all = "camelCase")]
+    ScreenShareState {
+        is_sharing: bool,
+        sharer_id: Option<String>,
+        sharer_name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    RtcSignal {
+        from_id: String,
+        from_name: String,
+        signal: RtcSignalPayloadOut,
+    },
+    #[serde(rename_all = "camelCase")]
+    VoiceSignal {
+        from_id: String,
+        from_name: String,
+        signal: RtcSignalPayloadOut,
+    },
+    #[serde(rename_all = "camelCase")]
+    CamSignal {
+        from_id: String,
+        from_name: String,
+        signal: RtcSignalPayloadOut,
+    },
+    #[serde(rename_all = "camelCase")]
+    TypingState {
+        sender_id: String,
+        sender_name: String,
+        is_typing: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    PlaylistUpdated { playlist: Vec<PlaylistItem> },
+    #[serde(rename_all = "camelCase")]
+    RoomEnded { host_name: String, reason: String },
     #[serde(rename_all = "camelCase")]
     Error { code: ErrorCode, message: String },
 }

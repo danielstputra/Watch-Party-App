@@ -20,6 +20,7 @@ import {
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { QrScannerModal } from "../components/QrScannerModal.js";
 import { BrandLogo } from "../components/BrandLogo.js";
+import { isAndroidNativeApp, startNativeStandaloneHost } from "../lib/standalone-host.js";
 
 export interface LandingPageProps {
   theme: ThemeMode;
@@ -42,6 +43,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   const [serverStatus, setServerStatus] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [checkingServer, setCheckingServer] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingLabel, setLoadingLabel] = useState("Menyiapkan ruang...");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,8 +70,27 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     }
 
     setLoading(true);
+    setLoadingLabel(
+      isAndroidNativeApp() ? "Menyalakan server & link trycloudflare..." : "Menyiapkan ruang..."
+    );
     try {
       saveNickname(cleanName);
+
+      // On Android APK: automatically launch embedded Rust server + Cloudflare Quick Tunnel
+      // so the host gets a fresh dynamic https://*.trycloudflare.com URL with zero manual setup.
+      if (isAndroidNativeApp()) {
+        const hostRes = await startNativeStandaloneHost();
+        if (hostRes?.started && hostRes.publicUrl) {
+          saveServerUrl(hostRes.publicUrl);
+          setServerInput(hostRes.publicUrl);
+          setLoadingLabel("Membuat ruang di tunnel baru...");
+        } else if (hostRes && !hostRes.started && !getApiBaseUrl()) {
+          throw new Error(
+            hostRes.error ?? "Gagal menyalakan server standalone & tunnel Cloudflare di HP."
+          );
+        }
+      }
+
       const created = await createRoomApi({
         nickname: cleanName,
         pin: usePin ? pin.trim() : undefined,
@@ -81,6 +102,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
       setError(err instanceof Error ? err.message : "Gagal membuat ruang. Coba lagi.");
     } finally {
       setLoading(false);
+      setLoadingLabel("Menyiapkan ruang...");
     }
   };
 
@@ -347,7 +369,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
                   )}
 
                   <Button type="submit" variant="primary" className="w-full" disabled={loading}>
-                    {loading ? "Menyiapkan ruang..." : "Buat Ruang"}
+                    {loading ? loadingLabel : "Buat Ruang"}
                   </Button>
                 </form>
               ) : (

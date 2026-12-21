@@ -54,4 +54,10 @@ public class MainActivity extends BridgeActivity {
             // Device may block PiP if user disabled it in system settings
         }
     }
+
+    @Override
+    public void onDestroy() {
+        StandaloneHostManager.stop();
+        super.onDestroy();
+    }
 }

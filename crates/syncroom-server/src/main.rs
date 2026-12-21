@@ -16,12 +16,47 @@ use serde::Serialize;
 use syncroom_protocol::{
     is_allowed_reaction, is_subtitle_within_limit, is_valid_pin, is_valid_room_id, sanitize_text,
     ChatMessagePayload, ClientMessage, ControlMode, CreateRoomRequest, CreateRoomResponse,
-    ErrorCode, RoomInfoResponse, ServerMessage, SubtitlePayload,
+    ErrorCode, PlaylistItem, RoomInfoResponse, RtcSignalPayload, RtcSignalPayloadOut,
+    ServerMessage, SubtitlePayload,
 };
 use tokio::sync::mpsc;
 use tower_http::cors::CorsLayer;
 
-use state::{now_ms, ConnectedClient, RoomStore, MAX_PARTICIPANTS_PER_ROOM};
+use state::{
+    now_ms, ConnectedClient, RoomStore, MAX_PARTICIPANTS_PER_ROOM, MAX_PLAYLIST_ITEMS,
+};
+
+fn to_signal_out(sig: RtcSignalPayload) -> RtcSignalPayloadOut {
+    match sig {
+        RtcSignalPayload::Offer { sdp } => RtcSignalPayloadOut::Offer { sdp },
+        RtcSignalPayload::Answer { sdp } => RtcSignalPayloadOut::Answer { sdp },
+        RtcSignalPayload::IceCandidate {
+            candidate,
+            sdp_mid,
+            sdp_m_line_index,
+        } => RtcSignalPayloadOut::IceCandidate {
+            candidate,
+            sdp_mid,
+            sdp_m_line_index,
+        },
+    }
+}
+
+async fn version_endpoint() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "latestVersion": env!("CARGO_PKG_VERSION"),
+        "releaseName": format!("LDR Room v{}", env!("CARGO_PKG_VERSION")),
+        "changelog": "- Mode Host Standalone Android aktif.",
+        "publishedAt": null,
+        "releaseUrl": "https://github.com/danielstputra/Watch-Party-App/releases",
+        "apkDownloadUrl": null,
+        "source": "local"
+    }))
+}
+
+async fn oembed_endpoint() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "title": null }))
+}
 
 const MAX_WS_MESSAGE_BYTES: usize = 768 * 1024;
 
@@ -225,6 +260,9 @@ async fn handle_socket(socket: WebSocket, store: RoomStore) {
                     joined_at: now_ms(),
                     local_media_mismatch: false,
                     local_media_ready: false,
+                    in_voice: false,
+                    is_muted: true,
+                    in_cam: false,
                     tx: tx.clone(),
                     action_timestamps: VecDeque::new(),
                 };
@@ -250,6 +288,9 @@ async fn handle_socket(socket: WebSocket, store: RoomStore) {
                     participants: participants.clone(),
                     state: room.snapshot(),
                     recent_messages: room.recent_messages.iter().cloned().collect(),
+                    screen_sharer_id: room.screen_sharer_id.clone(),
+                    screen_sharer_name: room.screen_sharer_name.clone(),
+                    playlist: room.playlist.clone(),
                 });
 
                 room.broadcast(
@@ -481,6 +522,211 @@ async fn handle_socket(socket: WebSocket, store: RoomStore) {
                         room.version += 1;
                         room.broadcast_sync_state(Some(cid.clone()), Some(nickname));
                     }
+                    ClientMessage::ScreenShareState { is_sharing } => {
+                        if is_sharing {
+                            if !can_control {
+                                continue;
+                            }
+                            room.screen_sharer_id = Some(cid.clone());
+                            room.screen_sharer_name = Some(nickname.clone());
+                            room.broadcast(
+                                &ServerMessage::ScreenShareState {
+                                    is_sharing: true,
+                                    sharer_id: Some(cid.clone()),
+                                    sharer_name: Some(nickname),
+                                },
+                                None,
+                            );
+                        } else if room.screen_sharer_id.as_deref() == Some(&cid) || is_host {
+                            room.screen_sharer_id = None;
+                            room.screen_sharer_name = None;
+                            room.broadcast(
+                                &ServerMessage::ScreenShareState {
+                                    is_sharing: false,
+                                    sharer_id: None,
+                                    sharer_name: None,
+                                },
+                                None,
+                            );
+                        }
+                    }
+                    ClientMessage::RtcSignal { target_id, signal } => {
+                        if let Some(target) = room.clients.get(&target_id) {
+                            let _ = target.tx.send(ServerMessage::RtcSignal {
+                                from_id: cid.clone(),
+                                from_name: nickname,
+                                signal: to_signal_out(signal),
+                            });
+                        }
+                    }
+                    ClientMessage::VoiceState { in_voice, is_muted } => {
+                        if let Some(c) = room.clients.get_mut(cid.as_str()) {
+                            c.in_voice = in_voice;
+                            c.is_muted = is_muted;
+                        }
+                        room.broadcast(
+                            &ServerMessage::ParticipantsUpdated {
+                                participants: room.participants(),
+                                new_host_id: None,
+                            },
+                            None,
+                        );
+                    }
+                    ClientMessage::VoiceSignal { target_id, signal } => {
+                        if let Some(target) = room.clients.get(&target_id) {
+                            let _ = target.tx.send(ServerMessage::VoiceSignal {
+                                from_id: cid.clone(),
+                                from_name: nickname,
+                                signal: to_signal_out(signal),
+                            });
+                        }
+                    }
+                    ClientMessage::CamState { in_cam } => {
+                        if let Some(c) = room.clients.get_mut(cid.as_str()) {
+                            c.in_cam = in_cam;
+                        }
+                        room.broadcast(
+                            &ServerMessage::ParticipantsUpdated {
+                                participants: room.participants(),
+                                new_host_id: None,
+                            },
+                            None,
+                        );
+                    }
+                    ClientMessage::CamSignal { target_id, signal } => {
+                        if let Some(target) = room.clients.get(&target_id) {
+                            let _ = target.tx.send(ServerMessage::CamSignal {
+                                from_id: cid.clone(),
+                                from_name: nickname,
+                                signal: to_signal_out(signal),
+                            });
+                        }
+                    }
+                    ClientMessage::TypingState { is_typing } => {
+                        room.broadcast(
+                            &ServerMessage::TypingState {
+                                sender_id: cid.clone(),
+                                sender_name: nickname,
+                                is_typing,
+                            },
+                            Some(&cid),
+                        );
+                    }
+                    ClientMessage::PlaylistAdd { media } => {
+                        if !can_control {
+                            continue;
+                        }
+                        let dup = room.playlist.iter().any(|i| {
+                            i.media.adapter == media.adapter && i.media.media_id == media.media_id
+                        });
+                        if dup {
+                            let _ = tx.send(ServerMessage::Error {
+                                code: ErrorCode::InvalidPayload,
+                                message: "Video tersebut sudah ada di dalam playlist.".to_string(),
+                            });
+                            continue;
+                        }
+                        if room.playlist.len() >= MAX_PLAYLIST_ITEMS {
+                            let _ = tx.send(ServerMessage::Error {
+                                code: ErrorCode::InvalidPayload,
+                                message: "Playlist penuh (maksimal 50 video).".to_string(),
+                            });
+                            continue;
+                        }
+                        room.playlist.push(PlaylistItem {
+                            id: nanoid!(10),
+                            media,
+                            added_by: nickname,
+                            added_at: now_ms(),
+                        });
+                        room.broadcast(
+                            &ServerMessage::PlaylistUpdated {
+                                playlist: room.playlist.clone(),
+                            },
+                            None,
+                        );
+                    }
+                    ClientMessage::PlaylistRemove { item_id } => {
+                        if !can_control {
+                            continue;
+                        }
+                        let before = room.playlist.len();
+                        room.playlist.retain(|i| i.id != item_id);
+                        if room.playlist.len() != before {
+                            room.broadcast(
+                                &ServerMessage::PlaylistUpdated {
+                                    playlist: room.playlist.clone(),
+                                },
+                                None,
+                            );
+                        }
+                    }
+                    ClientMessage::PlaylistPlayItem { item_id } => {
+                        if !can_control {
+                            continue;
+                        }
+                        if let Some(item) = room.playlist.iter().find(|i| i.id == item_id).cloned()
+                        {
+                            room.media = Some(item.media.clone());
+                            room.subtitle = None;
+                            room.playback = syncroom_protocol::PlaybackState {
+                                is_playing: true,
+                                anchor_media_time: 0.0,
+                                anchor_server_ts: now_ms(),
+                                playback_rate: 1.0,
+                            };
+                            room.version += 1;
+                            room.broadcast_sync_state(Some(cid.clone()), Some(nickname));
+                        }
+                    }
+                    ClientMessage::PlaylistNext => {
+                        if !can_control || room.playlist.is_empty() {
+                            continue;
+                        }
+                        let next_idx = room
+                            .media
+                            .as_ref()
+                            .and_then(|cur| {
+                                room.playlist.iter().position(|i| {
+                                    i.media.adapter == cur.adapter
+                                        && i.media.media_id == cur.media_id
+                                })
+                            })
+                            .map(|idx| (idx + 1) % room.playlist.len())
+                            .unwrap_or(0);
+                        if let Some(item) = room.playlist.get(next_idx).cloned() {
+                            room.media = Some(item.media.clone());
+                            room.subtitle = None;
+                            room.playback = syncroom_protocol::PlaybackState {
+                                is_playing: true,
+                                anchor_media_time: 0.0,
+                                anchor_server_ts: now_ms(),
+                                playback_rate: 1.0,
+                            };
+                            room.version += 1;
+                            room.broadcast_sync_state(Some(cid.clone()), Some(nickname));
+                        }
+                    }
+                    ClientMessage::EndRoom => {
+                        if !is_host {
+                            continue;
+                        }
+                        room.broadcast(
+                            &ServerMessage::RoomEnded {
+                                host_name: nickname.clone(),
+                                reason: format!(
+                                    "Host ({}) telah mematikan siaran dan menutup ruang ini.",
+                                    nickname
+                                ),
+                            },
+                            None,
+                        );
+                        let rid_owned = rid.clone();
+                        rooms.remove(rid_owned.as_str());
+                        active_room_id = None;
+                        active_client_id = None;
+                        break;
+                    }
                     _ => {}
                 }
             }
@@ -542,6 +788,8 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/api/version", get(version_endpoint))
+        .route("/api/oembed", get(oembed_endpoint))
         .route("/api/rooms", post(create_room))
         .route("/api/rooms/{room_id}", get(get_room_info))
         .route("/ws", get(ws_handler))

@@ -53,6 +53,24 @@ jobs:
           pnpm lint
           pnpm test
 
+      - name: Setup Rust ARM64 musl target for embedded Android server
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Bundle embedded ARM64 Rust server & cloudflared into APK jniLibs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc \
+            cargo build --release -p syncroom-server --target aarch64-unknown-linux-musl
+          mkdir -p apps/mobile/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-unknown-linux-musl/release/syncroom-server \
+            apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libsyncroom_server.so
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64 \
+            -o apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+          chmod +x apps/mobile/android/app/src/main/jniLibs/arm64-v8a/lib*.so
+
       - name: Compute and sync release version
         id: version
         env:

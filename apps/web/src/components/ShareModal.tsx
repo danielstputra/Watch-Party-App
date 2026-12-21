@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { Button, Modal } from "@syncroom/ui";
+import { getShareBaseUrl } from "../lib/api.js";
 
 export interface ShareModalProps {
   open: boolean;
@@ -13,7 +14,7 @@ export function ShareModal({ open, onClose, roomId, hasPin }: ShareModalProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [copied, setCopied] = useState(false);
 
-  const shareUrl = `${window.location.origin}/room/${roomId}`;
+  const shareUrl = `${getShareBaseUrl()}/room/${roomId}`;
 
   useEffect(() => {
     if (!open || !canvasRef.current) return;

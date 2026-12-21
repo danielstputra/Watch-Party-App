@@ -99,6 +99,17 @@ export function getApiBaseUrl(): string {
   return "";
 }
 
+/**
+ * Returns the public base URL used for QR codes and "Salin Tautan".
+ * On Android APK (where window.location.origin is https://localhost), uses the active
+ * dynamic server/tunnel URL so participants can join immediately from anywhere.
+ */
+export function getShareBaseUrl(): string {
+  const apiBase = getApiBaseUrl();
+  if (apiBase) return apiBase;
+  return window.location.origin;
+}
+
 export async function checkServerHealthApi(
   overrideBaseUrl?: string
 ): Promise<{ ok: boolean; version?: string; activeRooms?: number; error?: string }> {
