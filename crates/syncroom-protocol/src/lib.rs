@@ -250,6 +250,12 @@ pub enum ClientMessage {
     #[serde(rename_all = "camelCase")]
     PlaylistPlayItem { item_id: String },
     PlaylistNext,
+    #[serde(rename_all = "camelCase")]
+    ContentSafetyAlert {
+        category: String,
+        reason: String,
+        confidence: f64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,6 +340,14 @@ pub enum ServerMessage {
     },
     #[serde(rename_all = "camelCase")]
     PlaylistUpdated { playlist: Vec<PlaylistItem> },
+    #[serde(rename_all = "camelCase")]
+    ContentSafetyAlert {
+        category: String,
+        reason: String,
+        confidence: f64,
+        reported_by: String,
+        timestamp: u64,
+    },
     #[serde(rename_all = "camelCase")]
     RoomEnded { host_name: String, reason: String },
     #[serde(rename_all = "camelCase")]

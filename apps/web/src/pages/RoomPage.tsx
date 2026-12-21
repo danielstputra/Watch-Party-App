@@ -43,7 +43,10 @@ import { stopNativeStandaloneHost } from "../lib/standalone-host.js";
 import { ShareModal } from "../components/ShareModal.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
+import { ContentSafetyOverlay } from "../components/ContentSafetyOverlay.js";
 import { isScreenShareSupported } from "../lib/screen-share.js";
+import { analyzeMediaSafety } from "../lib/content-safety.js";
+import { ScreenSafetyMonitor } from "../lib/screen-safety-monitor.js";
 import { setAppOrientation } from "../lib/orientation.js";
 import { setNativePipEnabled } from "../lib/pip.js";
 
@@ -189,6 +192,8 @@ export function RoomPage({
     screenStream,
     privacyBlurEnabled,
     ocrStatus,
+    contentSafetyEnabled,
+    contentSafetyAlert,
     inVoice,
     isMicMuted,
     isAnyoneSpeaking,
@@ -220,6 +225,9 @@ export function RoomPage({
     startScreenShare,
     stopScreenShare,
     setPrivacyBlurEnabled,
+    setContentSafetyEnabled,
+    triggerContentSafetyAlert,
+    dismissContentSafetyAlert,
     joinVoice,
     leaveVoice,
     toggleMicMute,
@@ -308,6 +316,7 @@ export function RoomPage({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [inPipMode, setInPipMode] = useState(false);
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
+  const viewerSafetyMonitorRef = useRef<ScreenSafetyMonitor | null>(null);
   const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
   const [fullscreenPlaylistOpen, setFullscreenPlaylistOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
@@ -482,6 +491,40 @@ export function RoomPage({
     }
   }, [screenStream]);
 
+  // Independent viewer-side visual safety scanner for remote screen shares
+  useEffect(() => {
+    if (!contentSafetyEnabled || !screenStream || isSelfSharing) {
+      viewerSafetyMonitorRef.current?.stop();
+      viewerSafetyMonitorRef.current = null;
+      return;
+    }
+    const videoEl = screenVideoRef.current;
+    if (!videoEl) return;
+    const monitor = new ScreenSafetyMonitor((alert) => {
+      triggerContentSafetyAlert(alert, false);
+    });
+    viewerSafetyMonitorRef.current = monitor;
+    monitor.start(videoEl);
+    return () => {
+      monitor.stop();
+      if (viewerSafetyMonitorRef.current === monitor) {
+        viewerSafetyMonitorRef.current = null;
+      }
+    };
+  }, [contentSafetyEnabled, screenStream, isSelfSharing, triggerContentSafetyAlert]);
+
+  // Guard against blocked media titles/URLs arriving from room state
+  useEffect(() => {
+    if (!media || !contentSafetyEnabled) return;
+    const urlCandidate = media.adapter === "direct-url" ? media.mediaId : undefined;
+    const alert = analyzeMediaSafety({ url: urlCandidate, title: media.title });
+    if (alert) {
+      adapterRef.current?.pause();
+      adapterRef.current?.setMuted(true);
+      triggerContentSafetyAlert(alert, false);
+    }
+  }, [media, contentSafetyEnabled, triggerContentSafetyAlert]);
+
   // Pause and mute any previously loaded video while screen share is active
   useEffect(() => {
     const adapter = adapterRef.current;
@@ -497,16 +540,27 @@ export function RoomPage({
   // Sync user volume + Auto-Ducking to both media adapter and WebRTC screen video
   useEffect(() => {
     const duckFactor = inVoice && autoDucking && isAnyoneSpeaking ? 0.3 : 1.0;
-    const effective = isMuted ? 0 : Math.max(0, Math.min(1, (volume / 100) * duckFactor));
+    const blockedMute = Boolean(contentSafetyAlert);
+    const effective =
+      isMuted || blockedMute ? 0 : Math.max(0, Math.min(1, (volume / 100) * duckFactor));
     if (!isScreenActive) {
-      adapterRef.current?.setMuted(isMuted || volume === 0);
+      adapterRef.current?.setMuted(isMuted || blockedMute || volume === 0);
       adapterRef.current?.setVolume(effective);
     }
     if (screenVideoRef.current && !isSelfSharing) {
-      screenVideoRef.current.muted = isMuted || volume === 0;
+      screenVideoRef.current.muted = isMuted || blockedMute || volume === 0;
       screenVideoRef.current.volume = effective;
     }
-  }, [volume, isMuted, inVoice, autoDucking, isAnyoneSpeaking, isScreenActive, isSelfSharing]);
+  }, [
+    volume,
+    isMuted,
+    inVoice,
+    autoDucking,
+    isAnyoneSpeaking,
+    isScreenActive,
+    isSelfSharing,
+    contentSafetyAlert,
+  ]);
 
   // Close vertical volume popover when clicking outside
   useEffect(() => {
@@ -960,6 +1014,14 @@ export function RoomPage({
     setMediaFeedback(null);
 
     const rawUrl = youtubeUrl.trim();
+    if (contentSafetyEnabled) {
+      const urlAlert = analyzeMediaSafety({ url: rawUrl });
+      if (urlAlert) {
+        triggerContentSafetyAlert(urlAlert, false);
+        setMediaError(`${urlAlert.title} — ${urlAlert.reason}`);
+        return;
+      }
+    }
     if (!parseMediaFromUrl(rawUrl)) {
       setMediaError(
         "Tautan belum dikenali. Gunakan tautan YouTube, Vimeo, atau stream langsung .mp4 / .webm / .m3u8 (HLS)."
@@ -971,6 +1033,14 @@ export function RoomPage({
     try {
       const resolved = await resolveMediaWithTitle(rawUrl);
       if (!resolved) return;
+      if (contentSafetyEnabled) {
+        const titleAlert = analyzeMediaSafety({ url: rawUrl, title: resolved.media.title });
+        if (titleAlert) {
+          triggerContentSafetyAlert(titleAlert, false);
+          setMediaError(`${titleAlert.title} — ${titleAlert.reason}`);
+          return;
+        }
+      }
       sendMedia(resolved.media);
       setYoutubeUrl("");
       setMediaFeedback(`${resolved.media.title} dimuat untuk seluruh peserta.`);
@@ -984,6 +1054,14 @@ export function RoomPage({
     setMediaFeedback(null);
 
     const rawUrl = youtubeUrl.trim();
+    if (contentSafetyEnabled) {
+      const urlAlert = analyzeMediaSafety({ url: rawUrl });
+      if (urlAlert) {
+        triggerContentSafetyAlert(urlAlert, false);
+        setMediaError(`${urlAlert.title} — ${urlAlert.reason}`);
+        return;
+      }
+    }
     const initial = parseMediaFromUrl(rawUrl);
     if (!initial) {
       setMediaError(
@@ -1006,6 +1084,14 @@ export function RoomPage({
     try {
       const resolved = await resolveMediaWithTitle(rawUrl);
       if (!resolved) return;
+      if (contentSafetyEnabled) {
+        const titleAlert = analyzeMediaSafety({ url: rawUrl, title: resolved.media.title });
+        if (titleAlert) {
+          triggerContentSafetyAlert(titleAlert, false);
+          setMediaError(`${titleAlert.title} — ${titleAlert.reason}`);
+          return;
+        }
+      }
       addToPlaylist(resolved.media);
       setYoutubeUrl("");
       setMediaFeedback(`"${resolved.media.title}" ditambahkan ke playlist.`);
@@ -1020,6 +1106,15 @@ export function RoomPage({
 
     setMediaError(null);
     setMediaFeedback(null);
+    if (contentSafetyEnabled) {
+      const fileAlert = analyzeMediaSafety({ filename: file.name });
+      if (fileAlert) {
+        triggerContentSafetyAlert(fileAlert, false);
+        setMediaError(`${fileAlert.title} — ${fileAlert.reason}`);
+        e.target.value = "";
+        return;
+      }
+    }
     setCodecWarning(detectCodecWarning(file.name));
     localFileRef.current = file;
 
@@ -1707,7 +1802,7 @@ export function RoomPage({
                     ref={screenVideoRef}
                     autoPlay
                     playsInline
-                    muted={isSelfSharing || isMuted}
+                    muted={isSelfSharing || isMuted || Boolean(contentSafetyAlert)}
                     className="w-full h-full object-contain"
                   />
                 ) : (
@@ -1716,6 +1811,33 @@ export function RoomPage({
                   </p>
                 )}
               </div>
+            )}
+
+            {/* Illegal / NSFW Content Safety Block Overlay */}
+            {contentSafetyAlert && (
+              <ContentSafetyOverlay
+                alert={contentSafetyAlert}
+                isSelfSharing={isSelfSharing}
+                isHost={isHost}
+                isScreenActive={isScreenActive}
+                onStopScreenShare={() => {
+                  stopScreenShare();
+                  setMediaFeedback("Berbagi layar dihentikan oleh Pelindung Konten.");
+                }}
+                onCloseMediaWarning={() => dismissContentSafetyAlert(0)}
+                onRescan={() => {
+                  viewerSafetyMonitorRef.current?.reset(0);
+                  dismissContentSafetyAlert(0);
+                }}
+                onOverride={
+                  contentSafetyAlert.allowOverride
+                    ? () => {
+                        viewerSafetyMonitorRef.current?.reset(30_000);
+                        dismissContentSafetyAlert(30_000);
+                      }
+                    : undefined
+                }
+              />
             )}
 
             {/* Unified Top Stage HUD (auto-fades in fullscreen; tap/hover reveals smoothly) */}
@@ -2913,6 +3035,29 @@ export function RoomPage({
                     Buka website atau tab video apa pun di browser laptop, lalu bagikan layar dan
                     audionya secara langsung ke seluruh peserta ruang.
                   </p>
+                  <ToggleSwitch
+                    id="setting-content-safety"
+                    checked={contentSafetyEnabled}
+                    onChange={setContentSafetyEnabled}
+                    label="Pelindung Konten Ilegal & NSFW"
+                    description="Memblokir otomatis konten dewasa/pornografi, judi online, narkoba, kekerasan ekstrem, dan tautan berbahaya di layar maupun media."
+                  />
+                  {contentSafetyEnabled && (
+                    <p
+                      role="status"
+                      className={`rounded-[6px] border px-2.5 py-1.5 text-[11px] ${
+                        contentSafetyAlert
+                          ? "border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)] font-medium"
+                          : "border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {contentSafetyAlert
+                        ? `Terblokir: ${contentSafetyAlert.reason}`
+                        : isScreenActive
+                          ? "Pelindung aktif · Memindai visual & teks layar secara lokal."
+                          : "Pelindung aktif · Tautan media & layar bersama terlindungi."}
+                    </p>
+                  )}
                   {screenShareCapable ? (
                     <div className="space-y-2.5">
                       <ToggleSwitch

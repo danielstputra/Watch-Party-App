@@ -22,6 +22,10 @@ import type { FloatingReactionItem } from "@syncroom/ui";
 import { getWsUrl, loadHostToken, saveHostToken } from "../lib/api.js";
 import { ScreenShareManager } from "../lib/screen-share.js";
 import type { OcrStatus } from "../lib/privacy-ocr.js";
+import {
+  createHostBroadcastAlert,
+  type ContentSafetyAlert,
+} from "../lib/content-safety.js";
 import { VoiceChatManager } from "../lib/voice-chat.js";
 import { FaceCamManager } from "../lib/face-cam.js";
 import { playChatNotificationSound } from "../lib/notification-sound.js";
@@ -71,6 +75,8 @@ interface RoomStoreState {
   screenStream: MediaStream | null;
   privacyBlurEnabled: boolean;
   ocrStatus: OcrStatus;
+  contentSafetyEnabled: boolean;
+  contentSafetyAlert: ContentSafetyAlert | null;
 
   inVoice: boolean;
   isMicMuted: boolean;
@@ -106,6 +112,9 @@ interface RoomStoreState {
   startScreenShare: () => Promise<void>;
   stopScreenShare: () => void;
   setPrivacyBlurEnabled: (enabled: boolean) => void;
+  setContentSafetyEnabled: (enabled: boolean) => void;
+  triggerContentSafetyAlert: (alert: ContentSafetyAlert, broadcastToRoom?: boolean) => void;
+  dismissContentSafetyAlert: (withCooldownMs?: number) => void;
   joinVoice: () => Promise<void>;
   leaveVoice: () => void;
   toggleMicMute: () => void;
@@ -226,6 +235,15 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   screenStream: null,
   privacyBlurEnabled: false,
   ocrStatus: { state: "idle", wordCount: 0, redactedCount: 0, errorMessage: null },
+  contentSafetyEnabled: (() => {
+    try {
+      const saved = localStorage.getItem("ldrroom_content_safety");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  })(),
+  contentSafetyAlert: null,
 
   inVoice: false,
   isMicMuted: false,
@@ -273,11 +291,15 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
           screenSharerId: null,
           screenSharerName: null,
           screenStream: null,
+          contentSafetyAlert: null,
           ocrStatus: { state: "idle", wordCount: 0, redactedCount: 0, errorMessage: null },
         });
       },
       onOcrStatus: (ocrStatus) => {
         set({ ocrStatus });
+      },
+      onSafetyAlert: (alert) => {
+        get().triggerContentSafetyAlert(alert, true);
       },
     });
 
@@ -501,10 +523,31 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
             if (screenManager && get().screenSharerId !== selfId) {
               screenManager.closeAllPeers();
             }
-            set({ screenSharerId: null, screenSharerName: null, screenStream: screenManager?.getLocalStream() ?? null });
+            set({
+              screenSharerId: null,
+              screenSharerName: null,
+              screenStream: screenManager?.getLocalStream() ?? null,
+              contentSafetyAlert: null,
+            });
           } else {
             set({ screenSharerId: msg.sharerId, screenSharerName: msg.sharerName });
           }
+          break;
+        }
+
+        case "CONTENT_SAFETY_ALERT": {
+          if (!get().contentSafetyEnabled && msg.category !== "csam") break;
+          const existing = get().contentSafetyAlert;
+          if (existing && existing.category === msg.category && Date.now() - existing.detectedAt < 5000) {
+            break;
+          }
+          set({
+            contentSafetyAlert: createHostBroadcastAlert({
+              category: msg.category,
+              reason: msg.reason,
+              confidence: msg.confidence,
+            }),
+          });
           break;
         }
 
@@ -753,7 +796,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     if (!screenManager) {
       throw new Error("Koneksi ruang belum siap. Tunggu sampai status Tersinkron.");
     }
-    const stream = await screenManager.startLocalShare(get().privacyBlurEnabled);
+    const stream = await screenManager.startLocalShare(
+      get().privacyBlurEnabled,
+      get().contentSafetyEnabled
+    );
     const { selfId, nickname, participants, playback } = get();
     if (playback.isPlaying) {
       get().sendControlPause(playback.anchorMediaTime);
@@ -762,6 +808,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       screenSharerId: selfId,
       screenSharerName: nickname,
       screenStream: stream,
+      contentSafetyAlert: null,
     });
     get().send({ type: "SCREEN_SHARE_STATE", isSharing: true });
     for (const p of participants) {
@@ -775,10 +822,44 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     set({ privacyBlurEnabled: enabled });
   },
 
+  setContentSafetyEnabled: (enabled) => {
+    try {
+      localStorage.setItem("ldrroom_content_safety", String(enabled));
+    } catch {
+      // Ignore storage errors
+    }
+    set({
+      contentSafetyEnabled: enabled,
+      ...(enabled ? {} : { contentSafetyAlert: null }),
+    });
+  },
+
+  triggerContentSafetyAlert: (alert, broadcastToRoom = false) => {
+    set({ contentSafetyAlert: alert });
+    if (broadcastToRoom) {
+      get().send({
+        type: "CONTENT_SAFETY_ALERT",
+        category: alert.category,
+        reason: alert.reason.slice(0, 300),
+        confidence: Math.round(Math.max(1, Math.min(100, alert.confidence))),
+      });
+    }
+  },
+
+  dismissContentSafetyAlert: (withCooldownMs = 0) => {
+    screenManager?.clearSafetyBlock(withCooldownMs);
+    set({ contentSafetyAlert: null });
+  },
+
   stopScreenShare: () => {
     screenManager?.stopLocalShare();
     get().send({ type: "SCREEN_SHARE_STATE", isSharing: false });
-    set({ screenSharerId: null, screenSharerName: null, screenStream: null });
+    set({
+      screenSharerId: null,
+      screenSharerName: null,
+      screenStream: null,
+      contentSafetyAlert: null,
+    });
   },
 
   joinVoice: async () => {

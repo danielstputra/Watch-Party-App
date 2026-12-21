@@ -707,6 +707,45 @@ async fn handle_socket(socket: WebSocket, store: RoomStore) {
                             room.broadcast_sync_state(Some(cid.clone()), Some(nickname));
                         }
                     }
+                    ClientMessage::ContentSafetyAlert {
+                        category,
+                        reason,
+                        confidence,
+                    } => {
+                        if room.screen_sharer_id.as_deref() != Some(&cid) && !is_host {
+                            continue;
+                        }
+                        let safe_cat = match category.as_str() {
+                            "csam" | "porn" | "gambling" | "illegal-drugs" | "violence"
+                            | "scam-illegal" => category,
+                            _ => continue,
+                        };
+                        let safe_reason: String = reason.chars().take(300).collect();
+                        let safe_conf = confidence.clamp(1.0, 100.0).round();
+                        room.broadcast(
+                            &ServerMessage::ContentSafetyAlert {
+                                category: safe_cat,
+                                reason: safe_reason.clone(),
+                                confidence: safe_conf,
+                                reported_by: nickname,
+                                timestamp: now_ms(),
+                            },
+                            None,
+                        );
+                        let sys_msg = syncroom_protocol::ChatMessagePayload {
+                            id: nanoid!(8),
+                            sender_id: "system".to_string(),
+                            sender_name: "Pelindung Konten".to_string(),
+                            text: format!(
+                                "Peringatan keamanan: layar diblokir otomatis ({}).",
+                                safe_reason
+                            ),
+                            timestamp: now_ms(),
+                            is_system: Some(true),
+                        };
+                        room.append_message(sys_msg.clone());
+                        room.broadcast(&ServerMessage::ChatMessage { message: sys_msg }, None);
+                    }
                     ClientMessage::EndRoom => {
                         if !is_host {
                             continue;

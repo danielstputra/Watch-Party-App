@@ -1,4 +1,5 @@
 import type { RtcSignalPayload } from "@syncroom/protocol";
+import type { ContentSafetyAlert } from "./content-safety.js";
 import { PrivacyBlurPipeline, type OcrStatus } from "./privacy-ocr.js";
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -13,6 +14,7 @@ export interface ScreenShareCallbacks {
   onRemoteStream: (stream: MediaStream | null) => void;
   onLocalStopped: () => void;
   onOcrStatus?: (status: OcrStatus) => void;
+  onSafetyAlert?: (alert: ContentSafetyAlert) => void;
 }
 
 export function isScreenShareSupported(): boolean {
@@ -42,7 +44,10 @@ export class ScreenShareManager {
     return this.localStream;
   }
 
-  async startLocalShare(enablePrivacyBlur = false): Promise<MediaStream> {
+  async startLocalShare(
+    enablePrivacyBlur = false,
+    enableContentSafety = true
+  ): Promise<MediaStream> {
     if (!isScreenShareSupported()) {
       throw new Error(
         "Berbagi layar tidak didukung di browser/perangkat ini. Gunakan browser desktop (Chrome, Edge, atau Firefox)."
@@ -73,14 +78,23 @@ export class ScreenShareManager {
     }
 
     let streamToShare = rawStream;
-    if (enablePrivacyBlur) {
-      const pipeline = new PrivacyBlurPipeline(rawStream, this.callbacks.onOcrStatus);
+    if (enablePrivacyBlur || enableContentSafety) {
+      const pipeline = new PrivacyBlurPipeline(rawStream, {
+        enablePrivacyBlur,
+        enableContentSafety,
+        onStatusChange: this.callbacks.onOcrStatus,
+        onSafetyAlert: this.callbacks.onSafetyAlert,
+      });
       this.privacyPipeline = pipeline;
       streamToShare = await pipeline.start();
     }
 
     this.localStream = streamToShare;
     return streamToShare;
+  }
+
+  clearSafetyBlock(withCooldownMs = 0): void {
+    this.privacyPipeline?.clearSafetyBlock(withCooldownMs);
   }
 
   stopLocalShare(): void {

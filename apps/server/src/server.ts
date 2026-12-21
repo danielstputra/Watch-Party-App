@@ -621,6 +621,32 @@ export async function createServer(config: ServerConfig = {}) {
           break;
         }
 
+        case "CONTENT_SAFETY_ALERT": {
+          if (activeRoom.screenSharerId !== activeClient.id && !activeClient.isHost) {
+            return;
+          }
+          const safeReason = sanitizeText(msg.reason);
+          roomManager.broadcast(activeRoom, {
+            type: "CONTENT_SAFETY_ALERT",
+            category: msg.category,
+            reason: safeReason,
+            confidence: Math.round(msg.confidence),
+            reportedBy: activeClient.nickname,
+            timestamp: Date.now(),
+          });
+          const sysMsg = {
+            id: nanoid(8),
+            senderId: "system",
+            senderName: "Pelindung Konten",
+            text: `Peringatan keamanan: layar diblokir otomatis (${safeReason}).`,
+            timestamp: Date.now(),
+            isSystem: true,
+          };
+          roomManager.appendMessage(activeRoom, sysMsg);
+          roomManager.broadcast(activeRoom, { type: "CHAT_MESSAGE", message: sysMsg });
+          break;
+        }
+
         case "RTC_SIGNAL": {
           const target = activeRoom.clients.get(msg.targetId);
           if (!target || target.id === activeClient.id) return;

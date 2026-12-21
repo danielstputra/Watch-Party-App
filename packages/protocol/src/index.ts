@@ -14,6 +14,16 @@ export type ReactionEmoji = z.infer<typeof ReactionEmojiSchema>;
 export const ControlModeSchema = z.enum(["host-only", "democracy"]);
 export type ControlMode = z.infer<typeof ControlModeSchema>;
 
+export const ContentSafetyCategorySchema = z.enum([
+  "csam",
+  "porn",
+  "gambling",
+  "illegal-drugs",
+  "violence",
+  "scam-illegal",
+]);
+export type ContentSafetyCategory = z.infer<typeof ContentSafetyCategorySchema>;
+
 export const AdapterTypeSchema = z.enum(["youtube", "local-file", "direct-url", "vimeo"]);
 export type AdapterType = z.infer<typeof AdapterTypeSchema>;
 
@@ -235,6 +245,12 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("PLAYLIST_NEXT"),
   }),
+  z.object({
+    type: z.literal("CONTENT_SAFETY_ALERT"),
+    category: ContentSafetyCategorySchema,
+    reason: z.string().trim().min(1).max(300),
+    confidence: z.number().min(1).max(100),
+  }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -341,6 +357,14 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     playlist: z.array(PlaylistItemSchema),
   }),
   z.object({
+    type: z.literal("CONTENT_SAFETY_ALERT"),
+    category: ContentSafetyCategorySchema,
+    reason: z.string(),
+    confidence: z.number(),
+    reportedBy: z.string(),
+    timestamp: z.number().int().nonnegative(),
+  }),
+  z.object({
     type: z.literal("ERROR"),
     code: ErrorCodeSchema,
     message: z.string(),
@@ -377,7 +401,7 @@ export const RoomInfoResponseSchema = z.object({
 });
 export type RoomInfoResponse = z.infer<typeof RoomInfoResponseSchema>;
 
-export const APP_VERSION = "1.0.38";
+export const APP_VERSION = "1.0.39";
 export const DEFAULT_GITHUB_REPO = "danielstputra/Watch-Party-App";
 
 export const ReleaseInfoResponseSchema = z.object({
