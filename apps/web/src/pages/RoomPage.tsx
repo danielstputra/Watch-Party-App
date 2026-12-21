@@ -279,6 +279,11 @@ export function RoomPage({
   }, [messages, showFloatingChat, OVERLAY_MSG_TOTAL_MS]);
   const [theaterMode, setTheaterMode] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(100);
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const prevVolumeRef = useRef(100);
+  const volumeTrackRef = useRef<HTMLDivElement>(null);
+  const volumePopoverRef = useRef<HTMLDivElement>(null);
   const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
   const [expandedCamId, setExpandedCamId] = useState<string | null>(null);
   const [camPos, setCamPos] = useState<{ x: number; y: number } | null>(null);
@@ -486,14 +491,32 @@ export function RoomPage({
     }
   }, [isScreenActive, isMuted]);
 
-  // Auto-Ducking: lower media volume smoothly while someone speaks in voice chat
+  // Sync user volume + Auto-Ducking to both media adapter and WebRTC screen video
   useEffect(() => {
-    if (!inVoice || !autoDucking) {
-      adapterRef.current?.setVolume(1.0);
-      return;
+    const duckFactor = inVoice && autoDucking && isAnyoneSpeaking ? 0.3 : 1.0;
+    const effective = isMuted ? 0 : Math.max(0, Math.min(1, (volume / 100) * duckFactor));
+    if (!isScreenActive) {
+      adapterRef.current?.setMuted(isMuted || volume === 0);
+      adapterRef.current?.setVolume(effective);
     }
-    adapterRef.current?.setVolume(isAnyoneSpeaking ? 0.3 : 1.0);
-  }, [inVoice, autoDucking, isAnyoneSpeaking]);
+    if (screenVideoRef.current && !isSelfSharing) {
+      screenVideoRef.current.muted = isMuted || volume === 0;
+      screenVideoRef.current.volume = effective;
+    }
+  }, [volume, isMuted, inVoice, autoDucking, isAnyoneSpeaking, isScreenActive, isSelfSharing]);
+
+  // Close vertical volume popover when clicking outside
+  useEffect(() => {
+    if (!volumeOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      const container = volumePopoverRef.current;
+      if (container && e.target instanceof Node && !container.contains(e.target)) {
+        setVolumeOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onOutside);
+    return () => window.removeEventListener("pointerdown", onOutside);
+  }, [volumeOpen]);
 
   // Check room metadata on mount
   useEffect(() => {
@@ -1145,10 +1168,36 @@ export function RoomPage({
     sendControlSeek(target);
   };
 
+  const applyVolumePercent = (nextPct: number) => {
+    const clamped = Math.round(Math.max(0, Math.min(100, nextPct)));
+    setVolume(clamped);
+    if (clamped === 0) {
+      setIsMuted(true);
+    } else {
+      prevVolumeRef.current = clamped;
+      setIsMuted(false);
+    }
+  };
+
+  const updateVolumeFromClientY = (clientY: number) => {
+    const track = volumeTrackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const ratio = 1 - (clientY - rect.top) / rect.height;
+    applyVolumePercent(ratio * 100);
+  };
+
   const handleToggleMute = () => {
-    const next = !isMuted;
-    setIsMuted(next);
-    adapterRef.current?.setMuted(next);
+    if (isMuted || volume === 0) {
+      const restored = prevVolumeRef.current > 0 ? prevVolumeRef.current : 100;
+      setVolume(restored);
+      setIsMuted(false);
+    } else {
+      prevVolumeRef.current = volume;
+      setVolume(0);
+      setIsMuted(true);
+    }
   };
 
   const handleToggleFullscreen = async () => {
@@ -2167,26 +2216,93 @@ export function RoomPage({
                   <polygon points="2 19 11 12 2 5 2 19" />
                 </svg>
               </Button>
-              <Button
-                variant="secondary"
-                size="icon"
-                onClick={handleToggleMute}
-                disabled={!media}
-                aria-label={isMuted ? "Aktifkan suara" : "Bisukan suara"}
-                title={isMuted ? "Aktifkan suara (M)" : "Bisukan (M)"}
-              >
-                {isMuted ? (
-                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M23 9l-6 6M17 9l6 6" />
-                  </svg>
-                ) : (
-                  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M11 5L6 9H2v6h4l5 4V5z" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  </svg>
+              <div ref={volumePopoverRef} className="relative">
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  onClick={() => setVolumeOpen((v) => !v)}
+                  disabled={!media && !isScreenActive}
+                  aria-label={`Volume ${isMuted || volume === 0 ? "0%" : `${volume}%`}`}
+                  aria-expanded={volumeOpen}
+                  title="Atur volume (tarik atas/bawah)"
+                >
+                  {isMuted || volume === 0 ? (
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                      <path d="M23 9l-6 6M17 9l6 6" />
+                    </svg>
+                  ) : (
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      {volume > 50 && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
+                    </svg>
+                  )}
+                </Button>
+
+                {volumeOpen && (media || isScreenActive) && (
+                  <div
+                    role="dialog"
+                    aria-label="Pengatur volume"
+                    data-no-ptr="true"
+                    className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-40 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2.5 py-3 shadow-xl flex flex-col items-center gap-2"
+                  >
+                    <span className="font-mono-time text-[11px] font-semibold text-[var(--text-primary)]">
+                      {isMuted ? 0 : volume}%
+                    </span>
+
+                    <div
+                      ref={volumeTrackRef}
+                      role="slider"
+                      tabIndex={0}
+                      aria-label="Volume video"
+                      aria-orientation="vertical"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={isMuted ? 0 : volume}
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        updateVolumeFromClientY(e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (e.buttons === 0 && e.pointerType === "mouse") return;
+                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                          updateVolumeFromClientY(e.clientY);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          applyVolumePercent((isMuted ? 0 : volume) + 5);
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          applyVolumePercent((isMuted ? 0 : volume) - 5);
+                        }
+                      }}
+                      className="sr-focus relative h-28 w-8 flex items-center justify-center cursor-pointer touch-none select-none"
+                    >
+                      <div className="relative h-full w-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden">
+                        <div
+                          style={{ height: `${isMuted ? 0 : volume}%` }}
+                          className="absolute inset-x-0 bottom-0 rounded-full bg-[var(--accent)]"
+                        />
+                      </div>
+                      <div
+                        style={{ bottom: `calc(${isMuted ? 0 : volume}% - 8px)` }}
+                        className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-4 w-4 rounded-full bg-[var(--accent)] border-2 border-[var(--bg-surface)] shadow"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      className="sr-focus text-[11px] px-2 py-1 rounded border border-[var(--border)] bg-[var(--bg-elevated)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      {isMuted || volume === 0 ? "Nyala" : "Mute"}
+                    </button>
+                  </div>
                 )}
-              </Button>
+              </div>
 
               <span className="font-mono-time text-xs sm:text-sm text-[var(--text-secondary)] px-1.5">
                 {formatTimecode(localTime)}
