@@ -1,13 +1,23 @@
 package app.syncroom.mobile;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.os.Build;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -107,8 +117,12 @@ public final class StandaloneHostManager {
                     return new StartResult(false, null, null, "Server lokal di HP gagal menyala.");
                 }
 
-                // 2. Start Cloudflare Quick Tunnel pointing to 127.0.0.1:3001
-                // Use http2 protocol so mobile 4G/5G networks that throttle UDP/QUIC connect reliably.
+                // 2. Prepare CA bundle + active Android DNS servers for unrooted cloudflared
+                File caBundle = ensureCaBundle(context);
+                String dnsServersCsv = collectDnsServersCsv(context);
+
+                // Start Cloudflare Quick Tunnel pointing to 127.0.0.1:3001
+                // Use http2 + IPv4 so mobile 4G/5G networks that throttle UDP/QUIC or break IPv6 connect reliably.
                 ProcessBuilder cfPb = new ProcessBuilder(
                         cloudflaredBin.getAbsolutePath(),
                         "tunnel",
@@ -116,14 +130,24 @@ public final class StandaloneHostManager {
                         "http://127.0.0.1:" + LOCAL_PORT,
                         "--no-autoupdate",
                         "--protocol",
-                        "http2"
+                        "http2",
+                        "--edge-ip-version",
+                        "4"
                 );
                 cfPb.environment().put("HOME", context.getFilesDir().getAbsolutePath());
+                cfPb.environment().put("GODEBUG", "netdns=go");
+                cfPb.environment().put("LDR_DNS_SERVERS", dnsServersCsv);
+                if (caBundle != null && caBundle.exists()) {
+                    cfPb.environment().put("SSL_CERT_FILE", caBundle.getAbsolutePath());
+                } else {
+                    cfPb.environment().put("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts");
+                }
                 cfPb.redirectErrorStream(true);
                 tunnelProcess = cfPb.start();
 
                 CountDownLatch latch = new CountDownLatch(1);
                 AtomicReference<String> foundUrl = new AtomicReference<>(null);
+                AtomicReference<String> errorLine = new AtomicReference<>("");
                 AtomicReference<String> lastLine = new AtomicReference<>("");
 
                 Process cfProc = tunnelProcess;
@@ -132,6 +156,11 @@ public final class StandaloneHostManager {
                         String line;
                         while ((line = br.readLine()) != null) {
                             lastLine.set(line);
+                            String lower = line.toLowerCase(java.util.Locale.ROOT);
+                            if (lower.contains("err ") || lower.contains("failed") || lower.contains("x509")
+                                    || lower.contains("lookup ") || lower.contains("refused") || lower.contains("timeout")) {
+                                errorLine.set(line);
+                            }
                             if (foundUrl.get() == null) {
                                 String candidate = extractValidTunnelUrl(line);
                                 if (candidate != null) {
@@ -149,17 +178,20 @@ public final class StandaloneHostManager {
                 reader.setDaemon(true);
                 reader.start();
 
-                boolean ok = latch.await(25, TimeUnit.SECONDS);
+                boolean ok = latch.await(30, TimeUnit.SECONDS);
                 String url = foundUrl.get();
                 if (!ok || url == null || url.isEmpty()) {
                     stopLocked();
-                    String detail = lastLine.get();
+                    String detail = !errorLine.get().isEmpty() ? errorLine.get() : lastLine.get();
+                    if (detail != null && detail.length() > 260) {
+                        detail = detail.substring(0, 260) + "...";
+                    }
                     return new StartResult(
                             false,
                             null,
                             null,
                             "Gagal membuat link trycloudflare.com. Pastikan internet aktif."
-                                    + (detail != null && !detail.isEmpty() ? " (" + detail.substring(0, Math.min(80, detail.length())) + ")" : "")
+                                    + (detail != null && !detail.isEmpty() ? " (" + detail + ")" : "")
                     );
                 }
 
@@ -225,6 +257,55 @@ public final class StandaloneHostManager {
         }, "ldr-server-drain");
         t.setDaemon(true);
         t.start();
+    }
+
+    private static File ensureCaBundle(Context context) {
+        File outFile = new File(context.getFilesDir(), "cacert.pem");
+        if (outFile.exists() && outFile.length() > 10_000) {
+            return outFile;
+        }
+        try (InputStream is = context.getAssets().open("cacert.pem");
+             FileOutputStream fos = new FileOutputStream(outFile)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+            return outFile;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String collectDnsServersCsv(Context context) {
+        Set<String> servers = new LinkedHashSet<>();
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    LinkProperties lp = cm.getLinkProperties(active);
+                    if (lp != null) {
+                        List<InetAddress> dnsList = lp.getDnsServers();
+                        for (InetAddress addr : dnsList) {
+                            String host = addr.getHostAddress();
+                            if (host != null && !host.isEmpty() && !addr.isLoopbackAddress()) {
+                                servers.add(host);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall back to public resolvers below
+        }
+        servers.add("1.1.1.1");
+        servers.add("1.0.0.1");
+        servers.add("8.8.8.8");
+        servers.add("8.8.4.4");
+        servers.add("9.9.9.9");
+        return String.join(",", new ArrayList<>(servers));
     }
 
     private static boolean waitForLocalHealth(long timeoutMs) {

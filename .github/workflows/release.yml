@@ -53,12 +53,25 @@ jobs:
           pnpm lint
           pnpm test
 
+      - name: Setup Go toolchain for Android-patched cloudflared
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: true
+
       - name: Setup Rust ARM64 musl target for embedded Android server
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-musl
 
-      - name: Bundle embedded ARM64 Rust server & cloudflared into APK jniLibs
+      - name: Cache Android-patched cloudflared ARM64 binary
+        id: cache-cloudflared
+        uses: actions/cache@v4
+        with:
+          path: apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+          key: cloudflared-android-arm64-2026.12.2-${{ hashFiles('scripts/cloudflared-android-dns-fix.go') }}
+
+      - name: Bundle embedded ARM64 Rust server, patched cloudflared & CA bundle
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq gcc-aarch64-linux-gnu
@@ -67,9 +80,22 @@ jobs:
           mkdir -p apps/mobile/android/app/src/main/jniLibs/arm64-v8a
           cp target/aarch64-unknown-linux-musl/release/syncroom-server \
             apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libsyncroom_server.so
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-arm64 \
-            -o apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+
+          if [ "${{ steps.cache-cloudflared.outputs.cache-hit }}" != "true" ]; then
+            echo "Building Android DNS-patched cloudflared (2026.12.2)..."
+            rm -rf /tmp/cloudflared-src
+            git clone --depth 1 --branch 2026.12.2 https://github.com/cloudflare/cloudflared.git /tmp/cloudflared-src
+            cp scripts/cloudflared-android-dns-fix.go /tmp/cloudflared-src/cmd/cloudflared/android_dns_fix.go
+            cd /tmp/cloudflared-src
+            GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+              go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/apps/mobile/android/app/src/main/jniLibs/arm64-v8a/libcloudflared.so" ./cmd/cloudflared
+            cd "$GITHUB_WORKSPACE"
+            rm -rf /tmp/cloudflared-src
+          fi
           chmod +x apps/mobile/android/app/src/main/jniLibs/arm64-v8a/lib*.so
+
+          mkdir -p apps/mobile/android/app/src/main/assets
+          curl -fsSL https://curl.se/ca/cacert.pem -o apps/mobile/android/app/src/main/assets/cacert.pem
 
       - name: Compute and sync release version
         id: version
