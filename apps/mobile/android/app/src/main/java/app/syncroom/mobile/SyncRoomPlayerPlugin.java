@@ -116,14 +116,18 @@ public class SyncRoomPlayerPlugin extends Plugin {
     @PluginMethod
     public void startVoiceForegroundService(PluginCall call) {
         String roomId = call.getString("roomId", "");
-        Intent intent = new Intent(getContext(), SyncRoomForegroundService.class);
-        intent.putExtra(SyncRoomForegroundService.EXTRA_ROOM_ID, roomId);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getContext().startForegroundService(intent);
-        } else {
-            getContext().startService(intent);
+        try {
+            Intent intent = new Intent(getContext(), SyncRoomForegroundService.class);
+            intent.putExtra(SyncRoomForegroundService.EXTRA_ROOM_ID, roomId);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getContext().startForegroundService(intent);
+            } else {
+                getContext().startService(intent);
+            }
+            call.resolve(new JSObject().put("started", true));
+        } catch (Throwable ignored) {
+            call.resolve(new JSObject().put("started", false));
         }
-        call.resolve();
     }
 
     @PluginMethod
@@ -233,13 +237,20 @@ public class SyncRoomPlayerPlugin extends Plugin {
     @PluginMethod
     public void startStandaloneHost(PluginCall call) {
         new Thread(() -> {
-            StandaloneHostManager.StartResult res = StandaloneHostManager.start(getContext());
-            JSObject ret = new JSObject();
-            ret.put("started", res.started);
-            if (res.publicUrl != null) ret.put("publicUrl", res.publicUrl);
-            if (res.localUrl != null) ret.put("localUrl", res.localUrl);
-            if (res.error != null) ret.put("error", res.error);
-            call.resolve(ret);
+            try {
+                StandaloneHostManager.StartResult res = StandaloneHostManager.start(getContext());
+                JSObject ret = new JSObject();
+                ret.put("started", res.started);
+                if (res.publicUrl != null) ret.put("publicUrl", res.publicUrl);
+                if (res.localUrl != null) ret.put("localUrl", res.localUrl);
+                if (res.error != null) ret.put("error", res.error);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                JSObject ret = new JSObject();
+                ret.put("started", false);
+                ret.put("error", "Gagal memulai mode host standalone: " + t.getMessage());
+                call.resolve(ret);
+            }
         }, "ldr-start-standalone").start();
     }
 

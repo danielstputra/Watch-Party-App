@@ -147,7 +147,7 @@ public final class StandaloneHostManager {
 
                 activePublicUrl = url;
                 return new StartResult(true, url, "http://127.0.0.1:" + LOCAL_PORT, null);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 stopLocked();
                 return new StartResult(false, null, null, "Gagal menjalankan engine tunnel: " + e.getMessage());
             }
