@@ -25,11 +25,14 @@ export class VoiceChatManager {
   private peers = new Map<string, RTCPeerConnection>();
   private audioEls = new Map<string, HTMLAudioElement>();
   private restartTimers = new Map<string, number>();
+  private pendingCandidates = new Map<string, RTCIceCandidateInit[]>();
+  private signalChains = new Map<string, Promise<void>>();
   private audioCtx: AudioContext | null = null;
   private analysers = new Map<string, AnalyserNode>();
   private vadTimer: number | null = null;
   private isMuted = false;
   private lastSpeaking = false;
+  private unlockBound = false;
 
   constructor(callbacks: VoiceChatCallbacks) {
     this.callbacks = callbacks;
@@ -75,17 +78,23 @@ export class VoiceChatManager {
     return this.isMuted;
   }
 
-  leave(): void {
+  /**
+   * Stops local microphone transmission. Returns peer IDs that had active
+   * connections so the caller can re-open receive-only links to remaining speakers.
+   */
+  leave(keepAudioContext = false): string[] {
     this.stopVadLoop();
+    this.unbindUnlockListener();
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => track.stop());
       this.localStream = null;
     }
-    for (const peerId of Array.from(this.peers.keys())) {
+    const connectedIds = Array.from(this.peers.keys());
+    for (const peerId of connectedIds) {
       this.closePeer(peerId);
     }
     this.analysers.clear();
-    if (this.audioCtx) {
+    if (!keepAudioContext && this.audioCtx) {
       void this.audioCtx.close().catch(() => undefined);
       this.audioCtx = null;
     }
@@ -93,6 +102,31 @@ export class VoiceChatManager {
       this.lastSpeaking = false;
       this.callbacks.onSpeakingChange(false);
     }
+    return connectedIds;
+  }
+
+  private handleUserGestureUnlock = (): void => {
+    this.unbindUnlockListener();
+    if (this.audioCtx && this.audioCtx.state === "suspended") {
+      void this.audioCtx.resume().catch(() => undefined);
+    }
+    for (const audio of this.audioEls.values()) {
+      void audio.play().catch(() => undefined);
+    }
+  };
+
+  private bindUnlockListener(): void {
+    if (this.unlockBound || typeof window === "undefined") return;
+    this.unlockBound = true;
+    window.addEventListener("pointerdown", this.handleUserGestureUnlock, { passive: true });
+    window.addEventListener("keydown", this.handleUserGestureUnlock, { passive: true });
+  }
+
+  private unbindUnlockListener(): void {
+    if (!this.unlockBound || typeof window === "undefined") return;
+    this.unlockBound = false;
+    window.removeEventListener("pointerdown", this.handleUserGestureUnlock);
+    window.removeEventListener("keydown", this.handleUserGestureUnlock);
   }
 
   private ensureAudioContext(): AudioContext | null {
@@ -179,8 +213,7 @@ export class VoiceChatManager {
     };
 
     pc.ontrack = (event) => {
-      const stream = event.streams[0];
-      if (!stream) return;
+      const stream = event.streams[0] ?? new MediaStream([event.track]);
       let audio = this.audioEls.get(peerId);
       if (!audio) {
         audio = document.createElement("audio");
@@ -193,24 +226,30 @@ export class VoiceChatManager {
         this.audioEls.set(peerId, audio);
       }
       audio.srcObject = stream;
-      void audio.play().catch(() => undefined);
+      void audio.play().catch(() => {
+        // Browser autoplay policy blocked audio; retry on next tap/keypress
+        this.bindUnlockListener();
+      });
       this.attachAnalyser(peerId, stream);
+      this.startVadLoop();
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "disconnected") {
+      if (pc.connectionState === "disconnected" || pc.connectionState === "failed") {
         this.clearRestartTimer(peerId);
-        const timer = window.setTimeout(() => {
-          if (pc.connectionState === "disconnected" && typeof pc.restartIce === "function") {
-            pc.restartIce();
-          }
-        }, 4000);
+        const timer = window.setTimeout(
+          () => {
+            if (
+              (pc.connectionState === "disconnected" || pc.connectionState === "failed") &&
+              typeof pc.restartIce === "function"
+            ) {
+              pc.restartIce();
+            }
+          },
+          pc.connectionState === "failed" ? 500 : 4000
+        );
         this.restartTimers.set(peerId, timer);
-      } else if (
-        pc.connectionState === "connected" ||
-        pc.connectionState === "failed" ||
-        pc.connectionState === "closed"
-      ) {
+      } else if (pc.connectionState === "connected" || pc.connectionState === "closed") {
         this.clearRestartTimer(peerId);
       }
     };
@@ -228,8 +267,11 @@ export class VoiceChatManager {
   }
 
   async callPeer(peerId: string): Promise<void> {
-    if (!this.localStream) return;
     const pc = this.createPeer(peerId);
+    if (!this.localStream) {
+      // Receive-only connection so listeners still hear speakers after leaving mic
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     if (offer.sdp) {
@@ -237,12 +279,38 @@ export class VoiceChatManager {
     }
   }
 
-  async handleSignal(fromId: string, signal: RtcSignalPayload): Promise<void> {
-    if (!this.localStream) return;
+  handleSignal(fromId: string, signal: RtcSignalPayload): Promise<void> {
+    const previous = this.signalChains.get(fromId) ?? Promise.resolve();
+    const next = previous
+      .then(() => this.processSignal(fromId, signal))
+      .catch(() => undefined);
+    this.signalChains.set(fromId, next);
+    return next;
+  }
 
+  private async flushPendingCandidates(peerId: string, pc: RTCPeerConnection): Promise<void> {
+    const queued = this.pendingCandidates.get(peerId);
+    if (!queued || queued.length === 0) return;
+    this.pendingCandidates.delete(peerId);
+    for (const candidate of queued) {
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch {
+        // Ignore stale candidates
+      }
+    }
+  }
+
+  /**
+   * Offers are accepted even when this user has NOT joined voice, so listeners
+   * can hear speakers (receive-only). Signals are handled strictly in order and
+   * early ICE candidates are queued instead of dropped.
+   */
+  private async processSignal(fromId: string, signal: RtcSignalPayload): Promise<void> {
     if (signal.kind === "offer") {
       const pc = this.createPeer(fromId);
       await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp });
+      await this.flushPendingCandidates(fromId, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       if (answer.sdp) {
@@ -250,17 +318,24 @@ export class VoiceChatManager {
       }
     } else if (signal.kind === "answer") {
       const pc = this.peers.get(fromId);
-      if (!pc) return;
+      if (!pc || pc.signalingState !== "have-local-offer") return;
       await pc.setRemoteDescription({ type: "answer", sdp: signal.sdp });
+      await this.flushPendingCandidates(fromId, pc);
     } else if (signal.kind === "ice-candidate") {
+      const init: RTCIceCandidateInit = {
+        candidate: signal.candidate,
+        sdpMid: signal.sdpMid ?? undefined,
+        sdpMLineIndex: signal.sdpMLineIndex ?? undefined,
+      };
       const pc = this.peers.get(fromId);
-      if (!pc) return;
+      if (!pc || !pc.remoteDescription) {
+        const list = this.pendingCandidates.get(fromId) ?? [];
+        list.push(init);
+        this.pendingCandidates.set(fromId, list);
+        return;
+      }
       try {
-        await pc.addIceCandidate({
-          candidate: signal.candidate,
-          sdpMid: signal.sdpMid ?? undefined,
-          sdpMLineIndex: signal.sdpMLineIndex ?? undefined,
-        });
+        await pc.addIceCandidate(init);
       } catch {
         // Ignore late or duplicate ICE candidates
       }
@@ -269,6 +344,7 @@ export class VoiceChatManager {
 
   closePeer(peerId: string): void {
     this.clearRestartTimer(peerId);
+    this.pendingCandidates.delete(peerId);
     this.analysers.delete(peerId);
     const audio = this.audioEls.get(peerId);
     if (audio) {

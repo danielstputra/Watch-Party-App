@@ -413,11 +413,22 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
             }
           }
 
-          // Clean up departed voice peers
+          // If we are in voice, call newly joined peers so they can hear us
+          if (voiceManager?.isJoined() && selfId) {
+            const prevVoiceIds = new Set(prevParticipants.map((p) => p.id));
+            for (const p of msg.participants) {
+              if (p.id !== selfId && !prevVoiceIds.has(p.id)) {
+                void voiceManager.callPeer(p.id).catch(() => undefined);
+              }
+            }
+          }
+
+          // Close voice peers only when a participant actually leaves the room
+          // (so speakers remain audible to listeners who turned off their mic)
           if (voiceManager && selfId) {
-            const activeIds = new Set(msg.participants.filter((p) => p.inVoice).map((p) => p.id));
+            const roomIds = new Set(msg.participants.map((p) => p.id));
             for (const prev of prevParticipants) {
-              if (prev.inVoice && !activeIds.has(prev.id) && prev.id !== selfId) {
+              if (!roomIds.has(prev.id) && prev.id !== selfId) {
                 voiceManager.closePeer(prev.id);
               }
             }
@@ -876,17 +887,25 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
       notifyAndroidForegroundService("start", roomId);
     }
     for (const p of participants) {
-      if (p.id !== selfId && p.inVoice) {
+      // Call everyone (not only those already in voice) so listeners hear us too
+      if (p.id !== selfId) {
         await voiceManager.callPeer(p.id).catch(() => undefined);
       }
     }
   },
 
   leaveVoice: () => {
-    voiceManager?.leave();
+    const recoverIds = voiceManager?.leave(true) ?? [];
     notifyAndroidForegroundService("stop");
     set({ inVoice: false, isMicMuted: false, isAnyoneSpeaking: false });
     get().send({ type: "VOICE_STATE", inVoice: false, isMuted: true });
+    // Re-open receive-only connections so we keep hearing active speakers
+    const { selfId, participants } = get();
+    for (const id of recoverIds) {
+      if (id !== selfId && participants.some((p) => p.id === id && p.inVoice)) {
+        void voiceManager?.callPeer(id).catch(() => undefined);
+      }
+    }
   },
 
   toggleMicMute: () => {
