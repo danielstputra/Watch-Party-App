@@ -56,6 +56,7 @@ public final class StandaloneHostManager {
     private static Process serverProcess = null;
     private static Process tunnelProcess = null;
     private static volatile String activePublicUrl = null;
+    private static String activeTurnSig = "";
 
     private StandaloneHostManager() {}
 
@@ -84,11 +85,20 @@ public final class StandaloneHostManager {
     }
 
     public static StartResult start(Context context) {
+        return start(context, "", "", "");
+    }
+
+    public static StartResult start(
+            Context context, String turnUrls, String turnUser, String turnCred) {
         synchronized (LOCK) {
-            if (isAlive(serverProcess) && isAlive(tunnelProcess) && activePublicUrl != null) {
+            String turnSig = (turnUrls == null ? "" : turnUrls) + "|" + (turnUser == null ? "" : turnUser)
+                    + "|" + (turnCred == null ? "" : turnCred);
+            if (isAlive(serverProcess) && isAlive(tunnelProcess) && activePublicUrl != null
+                    && turnSig.equals(activeTurnSig)) {
                 return new StartResult(true, activePublicUrl, "http://127.0.0.1:" + LOCAL_PORT, null);
             }
             stopLocked();
+            activeTurnSig = turnSig;
 
             String nativeDir = context.getApplicationInfo().nativeLibraryDir;
             File serverBin = new File(nativeDir, "libsyncroom_server.so");
@@ -108,6 +118,13 @@ public final class StandaloneHostManager {
                 ProcessBuilder serverPb = new ProcessBuilder(serverBin.getAbsolutePath());
                 serverPb.environment().put("PORT", String.valueOf(LOCAL_PORT));
                 serverPb.environment().put("RUST_LOG", "warn");
+                if (turnUrls != null && !turnUrls.trim().isEmpty()
+                        && turnUser != null && !turnUser.trim().isEmpty()
+                        && turnCred != null && !turnCred.trim().isEmpty()) {
+                    serverPb.environment().put("TURN_URLS", turnUrls.trim());
+                    serverPb.environment().put("TURN_USERNAME", turnUser.trim());
+                    serverPb.environment().put("TURN_CREDENTIAL", turnCred.trim());
+                }
                 serverPb.redirectErrorStream(true);
                 serverProcess = serverPb.start();
                 drainSilently(serverProcess);

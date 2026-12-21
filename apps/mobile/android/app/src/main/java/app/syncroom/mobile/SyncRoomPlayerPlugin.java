@@ -238,9 +238,13 @@ public class SyncRoomPlayerPlugin extends Plugin {
 
     @PluginMethod
     public void startStandaloneHost(PluginCall call) {
+        final String turnUrls = call.getString("turnUrls", "");
+        final String turnUser = call.getString("turnUsername", "");
+        final String turnCred = call.getString("turnCredential", "");
         new Thread(() -> {
             try {
-                StandaloneHostManager.StartResult res = StandaloneHostManager.start(getContext());
+                StandaloneHostManager.StartResult res =
+                        StandaloneHostManager.start(getContext(), turnUrls, turnUser, turnCred);
                 JSObject ret = new JSObject();
                 ret.put("started", res.started);
                 if (res.publicUrl != null) ret.put("publicUrl", res.publicUrl);

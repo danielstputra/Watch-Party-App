@@ -16,6 +16,49 @@ const SERVER_URL_KEY = "ldrroom_server_url";
 const PUBLIC_SHARE_URL_KEY = "ldrroom_public_share_url";
 const DISCOVERY_URL_KEY = "ldrroom_discovery_url";
 const LAST_SESSION_KEY = "ldrroom_last_session";
+const TURN_SETTINGS_KEY = "ldrroom_turn_settings";
+
+export interface TurnSettings {
+  urls: string;
+  username: string;
+  credential: string;
+}
+
+export function loadTurnSettings(): TurnSettings {
+  try {
+    const raw = localStorage.getItem(TURN_SETTINGS_KEY);
+    if (!raw) return { urls: "", username: "", credential: "" };
+    const parsed = JSON.parse(raw) as Partial<TurnSettings>;
+    return {
+      urls: typeof parsed.urls === "string" ? parsed.urls : "",
+      username: typeof parsed.username === "string" ? parsed.username : "",
+      credential: typeof parsed.credential === "string" ? parsed.credential : "",
+    };
+  } catch {
+    return { urls: "", username: "", credential: "" };
+  }
+}
+
+export function saveTurnSettings(settings: TurnSettings): void {
+  try {
+    const clean: TurnSettings = {
+      urls: settings.urls.trim(),
+      username: settings.username.trim(),
+      credential: settings.credential.trim(),
+    };
+    if (!clean.urls && !clean.username && !clean.credential) {
+      localStorage.removeItem(TURN_SETTINGS_KEY);
+    } else {
+      localStorage.setItem(TURN_SETTINGS_KEY, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isTurnConfigured(s: TurnSettings): boolean {
+  return Boolean(s.urls.trim() && s.username.trim() && s.credential.trim());
+}
 
 export interface SavedRoomSession {
   roomId: string;

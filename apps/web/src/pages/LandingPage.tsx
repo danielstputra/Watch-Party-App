@@ -11,7 +11,10 @@ import {
   getSavedDiscoveryUrl,
   getSavedServerUrl,
   isInvalidTryCloudflareUrl,
+  isTurnConfigured,
   loadNickname,
+  loadTurnSettings,
+  saveTurnSettings,
   saveDiscoveryUrl,
   saveHostToken,
   saveNickname,
@@ -47,6 +50,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   const [discoveryInput, setDiscoveryInput] = useState(() => getSavedDiscoveryUrl());
   const [serverStatus, setServerStatus] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
   const [checkingServer, setCheckingServer] = useState(false);
+  const [turnInput, setTurnInput] = useState(() => loadTurnSettings());
   const [loading, setLoading] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState("Menyiapkan ruang...");
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +89,16 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
       // Host connects directly to local 127.0.0.1:3001 (0ms, zero DNS propagation delay),
       // while QR Code & Share Links advertise the live public https://*.trycloudflare.com URL.
       if (isAndroidNativeApp()) {
-        const hostRes = await startNativeStandaloneHost();
+        const turn = loadTurnSettings();
+        const hostRes = await startNativeStandaloneHost(
+          isTurnConfigured(turn)
+            ? {
+                turnUrls: turn.urls,
+                turnUsername: turn.username,
+                turnCredential: turn.credential,
+              }
+            : undefined
+        );
         if (hostRes?.started && hostRes.publicUrl) {
           saveServerUrl(hostRes.localUrl ?? "http://127.0.0.1:3001");
           savePublicShareUrl(hostRes.publicUrl);
@@ -195,6 +208,7 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     e.preventDefault();
     setServerStatus(null);
     saveDiscoveryUrl(discoveryInput);
+    saveTurnSettings(turnInput);
 
     if (serverInput.trim()) {
       const saved = saveServerUrl(serverInput);
@@ -548,6 +562,41 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
             <p className="text-[11px] text-[var(--text-secondary)]">
               Jika diisi, APK otomatis mengambil URL tunnel terbaru setiap kali dibuka.
             </p>
+          </div>
+
+          <div className="space-y-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            <p className="text-xs font-semibold">Relay TURN (kamera/suara beda jaringan)</p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Wajib jika peserta berada di jaringan berbeda (WiFi vs data seluler). Daftar gratis di
+              metered.ca atau Cloudflare Calls TURN, lalu isi kredensialnya. Host cukup mengisi
+              sekali; peserta menerimanya otomatis dari host.
+            </p>
+            <input
+              type="text"
+              aria-label="TURN URL"
+              value={turnInput.urls}
+              onChange={(e) => setTurnInput({ ...turnInput, urls: e.target.value })}
+              placeholder="turn:host:80,turns:host:443?transport=tcp"
+              className="sr-input w-full px-3 text-xs"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                aria-label="TURN username"
+                value={turnInput.username}
+                onChange={(e) => setTurnInput({ ...turnInput, username: e.target.value })}
+                placeholder="Username"
+                className="sr-input w-full px-3 text-xs"
+              />
+              <input
+                type="password"
+                aria-label="TURN credential"
+                value={turnInput.credential}
+                onChange={(e) => setTurnInput({ ...turnInput, credential: e.target.value })}
+                placeholder="Credential"
+                className="sr-input w-full px-3 text-xs"
+              />
+            </div>
           </div>
 
           {serverStatus && (

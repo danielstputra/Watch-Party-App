@@ -11,7 +11,11 @@ interface CapacitorStandaloneWindow extends Window {
     getPlatform?: () => string;
     Plugins?: {
       SyncRoomPlayer?: {
-        startStandaloneHost?: () => Promise<StandaloneHostStartResult>;
+        startStandaloneHost?: (opts?: {
+          turnUrls?: string;
+          turnUsername?: string;
+          turnCredential?: string;
+        }) => Promise<StandaloneHostStartResult>;
         stopStandaloneHost?: () => Promise<{ stopped: boolean }>;
         getStandaloneHostStatus?: () => Promise<{ running: boolean; publicUrl?: string }>;
         startVoiceForegroundService?: (opts: { roomId: string }) => Promise<unknown>;
@@ -30,7 +34,11 @@ export function isAndroidNativeApp(): boolean {
  * Starts the embedded Rust signaling server + Cloudflare Quick Tunnel inside the Android APK.
  * Returns the live dynamic `https://xxxx.trycloudflare.com` public URL.
  */
-export async function startNativeStandaloneHost(): Promise<StandaloneHostStartResult | null> {
+export async function startNativeStandaloneHost(opts?: {
+  turnUrls?: string;
+  turnUsername?: string;
+  turnCredential?: string;
+}): Promise<StandaloneHostStartResult | null> {
   const cap = (window as CapacitorStandaloneWindow).Capacitor;
   if (!cap?.isNativePlatform?.() || cap.getPlatform?.() !== "android") return null;
   const plugin = cap.Plugins?.SyncRoomPlayer;
@@ -38,7 +46,7 @@ export async function startNativeStandaloneHost(): Promise<StandaloneHostStartRe
 
   try {
     void plugin.startVoiceForegroundService?.({ roomId: "host-tunnel" }).catch(() => undefined);
-    return await plugin.startStandaloneHost();
+    return await plugin.startStandaloneHost(opts ?? {});
   } catch (err) {
     return {
       started: false,
