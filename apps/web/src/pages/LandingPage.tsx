@@ -1,7 +1,22 @@
-import React, { useState } from "react";
-import { Button, ConnectedTabs, ToggleSwitch } from "@syncroom/ui";
+import React, { useEffect, useState } from "react";
+import { Button, ConnectedTabs, Modal, ToggleSwitch } from "@syncroom/ui";
 import type { ControlMode } from "@syncroom/protocol";
-import { createRoomApi, loadNickname, saveHostToken, saveNickname, type ThemeMode } from "../lib/api.js";
+import {
+  checkServerHealthApi,
+  clearSavedServerUrl,
+  createRoomApi,
+  extractOriginFromRoomLink,
+  getApiBaseUrl,
+  getSavedDiscoveryUrl,
+  getSavedServerUrl,
+  loadNickname,
+  saveDiscoveryUrl,
+  saveHostToken,
+  saveNickname,
+  saveServerUrl,
+  syncServerFromDiscoveryApi,
+  type ThemeMode,
+} from "../lib/api.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { QrScannerModal } from "../components/QrScannerModal.js";
 import { BrandLogo } from "../components/BrandLogo.js";
@@ -21,8 +36,21 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   const [joinCode, setJoinCode] = useState("");
   const [joinPin, setJoinPin] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [serverInput, setServerInput] = useState(() => getSavedServerUrl() || getApiBaseUrl());
+  const [discoveryInput, setDiscoveryInput] = useState(() => getSavedDiscoveryUrl());
+  const [serverStatus, setServerStatus] = useState<{ kind: "ok" | "error" | "info"; text: string } | null>(null);
+  const [checkingServer, setCheckingServer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void syncServerFromDiscoveryApi().then((res) => {
+      if (res.updated && res.serverUrl) {
+        setServerInput(res.serverUrl);
+      }
+    });
+  }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +95,11 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
     }
 
     const rawCode = joinCode.trim();
+    const detectedOrigin = extractOriginFromRoomLink(rawCode);
+    if (detectedOrigin) {
+      saveServerUrl(detectedOrigin);
+      setServerInput(detectedOrigin);
+    }
     const urlMatch = rawCode.match(/\/room\/([a-zA-Z0-9_-]+)/);
     const roomId = urlMatch?.[1] ?? rawCode;
 
@@ -88,6 +121,11 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
   const handleQrDetected = (rawValue: string) => {
     setScanOpen(false);
     setError(null);
+    const detectedOrigin = extractOriginFromRoomLink(rawValue);
+    if (detectedOrigin) {
+      saveServerUrl(detectedOrigin);
+      setServerInput(detectedOrigin);
+    }
     const urlMatch = rawValue.match(/\/room\/([a-zA-Z0-9_-]+)/);
     const extracted = urlMatch?.[1] ?? rawValue.trim();
     setJoinCode(extracted);
@@ -97,6 +135,65 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
       saveNickname(cleanName);
       onEnterRoom(extracted, cleanName, joinPin.trim() || undefined);
     }
+  };
+
+  const handleCheckServer = async () => {
+    setCheckingServer(true);
+    setServerStatus({ kind: "info", text: "Memeriksa koneksi ke server..." });
+    const res = await checkServerHealthApi(serverInput.trim() || undefined);
+    setCheckingServer(false);
+    if (res.ok) {
+      setServerStatus({
+        kind: "ok",
+        text: `Terhubung${res.version ? ` · v${res.version}` : ""}${
+          typeof res.activeRooms === "number" ? ` · ${res.activeRooms} ruang aktif` : ""
+        }`,
+      });
+    } else {
+      setServerStatus({ kind: "error", text: res.error ?? "Gagal terhubung ke server." });
+    }
+  };
+
+  const handleSaveServerConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setServerStatus(null);
+    saveDiscoveryUrl(discoveryInput);
+
+    if (serverInput.trim()) {
+      const saved = saveServerUrl(serverInput);
+      if (!saved) {
+        setServerStatus({ kind: "error", text: "Format URL server tidak valid. Contoh: https://nama.trycloudflare.com" });
+        return;
+      }
+      setServerInput(saved);
+    } else {
+      clearSavedServerUrl();
+    }
+
+    if (discoveryInput.trim()) {
+      setCheckingServer(true);
+      const synced = await syncServerFromDiscoveryApi(discoveryInput);
+      setCheckingServer(false);
+      if (synced.updated && synced.serverUrl) {
+        setServerInput(synced.serverUrl);
+        setServerStatus({ kind: "ok", text: `Tersinkron otomatis ke ${synced.serverUrl}` });
+        return;
+      }
+      if (synced.error) {
+        setServerStatus({ kind: "error", text: synced.error });
+        return;
+      }
+    }
+
+    setServerStatus({ kind: "ok", text: "Pengaturan server disimpan." });
+  };
+
+  const handleResetServerConfig = () => {
+    clearSavedServerUrl();
+    saveDiscoveryUrl("");
+    setServerInput(getApiBaseUrl());
+    setDiscoveryInput("");
+    setServerStatus({ kind: "info", text: "Kembali ke alamat server bawaan." });
   };
 
   return (
@@ -115,7 +212,22 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
             LDR Room
           </a>
 
-          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setServerInput(getSavedServerUrl() || getApiBaseUrl());
+                setDiscoveryInput(getSavedDiscoveryUrl());
+                setServerStatus(null);
+                setServerModalOpen(true);
+              }}
+              aria-label="Pengaturan server dinamis"
+            >
+              Server
+            </Button>
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          </div>
         </div>
       </header>
 
@@ -332,6 +444,79 @@ export function LandingPage({ theme, onToggleTheme, onEnterRoom }: LandingPagePr
         onClose={() => setScanOpen(false)}
         onDetected={handleQrDetected}
       />
+
+      <Modal
+        open={serverModalOpen}
+        onClose={() => setServerModalOpen(false)}
+        title="Pengaturan Server Dinamis"
+        description="Ganti alamat server/tunnel kapan saja tanpa install ulang APK. Scan QR atau tempel tautan ruang juga otomatis memperbarui server ini."
+      >
+        <form onSubmit={(e) => void handleSaveServerConfig(e)} className="space-y-4">
+          <div className="space-y-1.5">
+            <label htmlFor="server-url-input" className="block text-xs font-medium text-[var(--text-secondary)]">
+              Alamat Server / Cloudflare Tunnel
+            </label>
+            <input
+              id="server-url-input"
+              type="url"
+              value={serverInput}
+              onChange={(e) => setServerInput(e.target.value)}
+              placeholder="https://xxxx.trycloudflare.com"
+              className="sr-input w-full px-3 text-sm"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="discovery-url-input" className="block text-xs font-medium text-[var(--text-secondary)]">
+              URL Auto-Discovery JSON (opsional, misal GitHub Gist raw)
+            </label>
+            <input
+              id="discovery-url-input"
+              type="url"
+              value={discoveryInput}
+              onChange={(e) => setDiscoveryInput(e.target.value)}
+              placeholder="https://gist.githubusercontent.com/.../raw/server.json"
+              className="sr-input w-full px-3 text-xs"
+            />
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Jika diisi, APK otomatis mengambil URL tunnel terbaru setiap kali dibuka.
+            </p>
+          </div>
+
+          {serverStatus && (
+            <p
+              role="status"
+              className={`rounded-[6px] border px-3 py-2 text-xs ${
+                serverStatus.kind === "error"
+                  ? "border-[var(--status-error-border)] bg-[var(--status-error-bg)] text-[var(--status-error)]"
+                  : serverStatus.kind === "ok"
+                    ? "border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--text-primary)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+              }`}
+            >
+              {serverStatus.text}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="primary" size="sm" className="flex-1" disabled={checkingServer}>
+              Simpan
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleCheckServer()}
+              disabled={checkingServer}
+            >
+              {checkingServer ? "Mengecek..." : "Cek Koneksi"}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={handleResetServerConfig}>
+              Reset
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

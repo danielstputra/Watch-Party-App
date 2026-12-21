@@ -1,7 +1,7 @@
 {
   "name": "ldr-room",
   "private": true,
-  "version": "1.0.31",
+  "version": "1.0.32",
   "description": "LDR Room: Ruang Nonton Bareng Tanpa Akun (Open-Source)",
   "packageManager": "pnpm@11.21.0",
   "engines": {
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "turbo run dev",
+    "dev:tunnel": "node scripts/start-tunnel.mjs",
     "build": "turbo run build",
     "test": "turbo run test",
     "test:e2e": "playwright test",

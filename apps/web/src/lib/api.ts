@@ -11,11 +11,162 @@ import {
 const HOST_TOKEN_PREFIX = "syncroom_host_token:";
 const NICKNAME_KEY = "syncroom_nickname";
 const THEME_KEY = "syncroom_theme";
+const SERVER_URL_KEY = "ldrroom_server_url";
+const DISCOVERY_URL_KEY = "ldrroom_discovery_url";
+
+export function normalizeServerUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function extractOriginFromRoomLink(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function getSavedServerUrl(): string {
+  try {
+    return localStorage.getItem(SERVER_URL_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveServerUrl(raw: string): string | null {
+  const normalized = normalizeServerUrl(raw);
+  if (!normalized) return null;
+  try {
+    localStorage.setItem(SERVER_URL_KEY, normalized);
+  } catch {
+    // Ignore storage quota issues
+  }
+  return normalized;
+}
+
+export function clearSavedServerUrl(): void {
+  try {
+    localStorage.removeItem(SERVER_URL_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getSavedDiscoveryUrl(): string {
+  try {
+    return (
+      localStorage.getItem(DISCOVERY_URL_KEY) ??
+      ((import.meta.env.VITE_DISCOVERY_URL as string | undefined) ?? "")
+    );
+  } catch {
+    return (import.meta.env.VITE_DISCOVERY_URL as string | undefined) ?? "";
+  }
+}
+
+export function saveDiscoveryUrl(raw: string): void {
+  const trimmed = raw.trim();
+  try {
+    if (!trimmed) {
+      localStorage.removeItem(DISCOVERY_URL_KEY);
+    } else {
+      localStorage.setItem(DISCOVERY_URL_KEY, trimmed);
+    }
+  } catch {
+    // Ignore
+  }
+}
 
 export function getApiBaseUrl(): string {
+  const saved = getSavedServerUrl();
+  if (saved) return saved.replace(/\/+$/, "");
+
   const configured = import.meta.env.VITE_SERVER_URL as string | undefined;
   if (configured) return configured.replace(/\/+$/, "");
   return "";
+}
+
+export async function checkServerHealthApi(
+  overrideBaseUrl?: string
+): Promise<{ ok: boolean; version?: string; activeRooms?: number; error?: string }> {
+  const base =
+    overrideBaseUrl !== undefined
+      ? (normalizeServerUrl(overrideBaseUrl) ?? "")
+      : getApiBaseUrl();
+  const url = `${base}/health`;
+  try {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+    window.clearTimeout(timeout);
+    if (!res.ok) {
+      return { ok: false, error: `Server merespons HTTP ${res.status}.` };
+    }
+    const json = (await safeParseJson(res)) as {
+      status?: unknown;
+      version?: unknown;
+      activeRooms?: unknown;
+    } | null;
+    if (json && json.status === "ok") {
+      return {
+        ok: true,
+        version: typeof json.version === "string" ? json.version : undefined,
+        activeRooms: typeof json.activeRooms === "number" ? json.activeRooms : undefined,
+      };
+    }
+    return { ok: false, error: "Respons /health tidak valid." };
+  } catch {
+    return { ok: false, error: "Tidak dapat terhubung ke server. Pastikan tunnel/server aktif." };
+  }
+}
+
+/**
+ * Fetches a remote JSON file (e.g., public GitHub Gist raw URL) containing
+ * `{ "serverUrl": "https://xxxx.trycloudflare.com" }` and updates the runtime server URL.
+ */
+export async function syncServerFromDiscoveryApi(
+  overrideDiscoveryUrl?: string
+): Promise<{ updated: boolean; serverUrl?: string; error?: string }> {
+  const discoveryUrl = (overrideDiscoveryUrl ?? getSavedDiscoveryUrl()).trim();
+  if (!discoveryUrl) return { updated: false };
+
+  try {
+    const cacheBuster = discoveryUrl.includes("?") ? "&" : "?";
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(`${discoveryUrl}${cacheBuster}t=${Date.now()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    window.clearTimeout(timeout);
+    if (!res.ok) {
+      return { updated: false, error: `Gagal membaca URL discovery (HTTP ${res.status}).` };
+    }
+    const json = (await safeParseJson(res)) as { serverUrl?: unknown } | null;
+    if (!json || typeof json.serverUrl !== "string") {
+      return { updated: false, error: 'Format JSON harus berisi {"serverUrl": "https://..."}.' };
+    }
+    const saved = saveServerUrl(json.serverUrl);
+    if (!saved) {
+      return { updated: false, error: "URL server di dalam JSON tidak valid." };
+    }
+    return { updated: true, serverUrl: saved };
+  } catch {
+    return { updated: false, error: "Tidak dapat menjangkau URL auto-discovery." };
+  }
 }
 
 export function getWsUrl(): string {
