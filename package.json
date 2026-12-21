@@ -1,7 +1,7 @@
 {
   "name": "ldr-room",
   "private": true,
-  "version": "1.0.37",
+  "version": "1.0.38",
   "description": "LDR Room: Ruang Nonton Bareng Tanpa Akun (Open-Source)",
   "packageManager": "pnpm@11.21.0",
   "engines": {

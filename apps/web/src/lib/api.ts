@@ -14,6 +14,47 @@ const THEME_KEY = "syncroom_theme";
 const SERVER_URL_KEY = "ldrroom_server_url";
 const PUBLIC_SHARE_URL_KEY = "ldrroom_public_share_url";
 const DISCOVERY_URL_KEY = "ldrroom_discovery_url";
+const LAST_SESSION_KEY = "ldrroom_last_session";
+
+export interface SavedRoomSession {
+  roomId: string;
+  nickname: string;
+  pin?: string;
+}
+
+export function saveLastRoomSession(session: SavedRoomSession): void {
+  try {
+    localStorage.setItem(LAST_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadLastRoomSession(): SavedRoomSession | null {
+  try {
+    const raw = localStorage.getItem(LAST_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedRoomSession>;
+    if (typeof parsed.roomId === "string" && parsed.roomId.trim() && typeof parsed.nickname === "string") {
+      return {
+        roomId: parsed.roomId.trim(),
+        nickname: parsed.nickname.trim(),
+        pin: typeof parsed.pin === "string" && parsed.pin.trim() ? parsed.pin.trim() : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLastRoomSession(): void {
+  try {
+    localStorage.removeItem(LAST_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 export function normalizeServerUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -345,7 +386,7 @@ export async function fetchLatestReleaseApi(): Promise<ReleaseInfoResponse | nul
 
 export function saveHostToken(roomId: string, token: string): void {
   try {
-    sessionStorage.setItem(`${HOST_TOKEN_PREFIX}${roomId}`, token);
+    localStorage.setItem(`${HOST_TOKEN_PREFIX}${roomId}`, token);
   } catch {
     // Ignore storage quota issues
   }
@@ -353,7 +394,11 @@ export function saveHostToken(roomId: string, token: string): void {
 
 export function loadHostToken(roomId: string): string | undefined {
   try {
-    return sessionStorage.getItem(`${HOST_TOKEN_PREFIX}${roomId}`) ?? undefined;
+    return (
+      localStorage.getItem(`${HOST_TOKEN_PREFIX}${roomId}`) ??
+      sessionStorage.getItem(`${HOST_TOKEN_PREFIX}${roomId}`) ??
+      undefined
+    );
   } catch {
     return undefined;
   }

@@ -28,12 +28,14 @@ import {
   useRoomStore,
 } from "../store/useRoomStore.js";
 import {
+  clearLastRoomSession,
   clearPublicShareUrl,
   fetchMediaTitleApi,
   fetchRoomInfoApi,
   getShareBaseUrl,
   loadHostToken,
   loadNickname,
+  saveLastRoomSession,
   saveNickname,
   type ThemeMode,
 } from "../lib/api.js";
@@ -304,6 +306,7 @@ export function RoomPage({
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [inPipMode, setInPipMode] = useState(false);
   const [isLandscapeLocked, setIsLandscapeLocked] = useState(false);
   const [fullscreenChatOpen, setFullscreenChatOpen] = useState(false);
   const [fullscreenPlaylistOpen, setFullscreenPlaylistOpen] = useState(false);
@@ -587,11 +590,46 @@ export function RoomPage({
     };
   }, []);
 
-  // Automatically enable Android PiP when watching video or screen share
+  // Automatically enable Android PiP and keep session persisted while connected in a room
   useEffect(() => {
-    const shouldEnable = status === "connected" && Boolean(media || isScreenActive);
-    void setNativePipEnabled(shouldEnable);
-  }, [status, media, isScreenActive]);
+    const active = status === "connected";
+    void setNativePipEnabled(active);
+    if (active) {
+      const name = (joinName || initialNickname || loadNickname()).trim();
+      if (name) {
+        saveLastRoomSession({ roomId, nickname: name, pin: joinPin || initialPin || undefined });
+      }
+      // Keep Android Foreground Service + WakeLock running so screen-off doesn't pause playback
+      const cap = (
+        window as unknown as {
+          Capacitor?: {
+            isNativePlatform?: () => boolean;
+            getPlatform?: () => string;
+            Plugins?: {
+              SyncRoomPlayer?: {
+                startVoiceForegroundService?: (opts: { roomId: string }) => Promise<unknown>;
+              };
+            };
+          };
+        }
+      ).Capacitor;
+      if (cap?.isNativePlatform?.() && cap.getPlatform?.() === "android") {
+        void cap.Plugins?.SyncRoomPlayer?.startVoiceForegroundService?.({ roomId }).catch(() => undefined);
+      }
+    } else if (status === "ended" || errorCode === "ROOM_NOT_FOUND") {
+      clearLastRoomSession();
+    }
+  }, [status, errorCode, roomId, joinName, initialNickname, joinPin, initialPin]);
+
+  // Listen for native Android PiP mode changes so the floating PiP box shows pure full-bleed video
+  useEffect(() => {
+    const onPipChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ inPip?: boolean }>).detail;
+      setInPipMode(Boolean(detail?.inPip));
+    };
+    window.addEventListener("ldr-pip-change", onPipChange);
+    return () => window.removeEventListener("ldr-pip-change", onPipChange);
+  }, []);
 
   // Mount or switch MediaAdapter when room media changes
   useEffect(() => {
@@ -1480,6 +1518,7 @@ export function RoomPage({
 
   return (
     <div className="fixed inset-0 h-dvh w-full overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {!inPipMode && (
       <header className="sr-safe-top w-full border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
         <div className="w-full px-3 sm:px-5 min-h-16 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -1546,10 +1585,11 @@ export function RoomPage({
           </div>
         </div>
       </header>
+      )}
 
       <main
         className={`flex-1 w-full grid grid-cols-1 ${
-          theaterMode
+          theaterMode || inPipMode
             ? "grid-rows-1"
             : "grid-rows-[auto_1fr] md:grid-rows-1 md:grid-cols-[1fr_300px] lg:grid-cols-[1fr_340px]"
         } min-h-0 overflow-hidden`}
@@ -1602,7 +1642,7 @@ export function RoomPage({
           )}
 
           {/* Compact media status bar above video so bottom control bar stays flush with chat input */}
-          {(media || isScreenActive) && (
+          {!inPipMode && (media || isScreenActive) && (
             <div className="px-3 sm:px-4 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] text-xs text-[var(--text-secondary)] flex items-center justify-between gap-2 shrink-0">
               <div className="truncate">
                 {isScreenActive ? (
@@ -1638,7 +1678,7 @@ export function RoomPage({
             onPointerMove={isFullscreen ? revealHud : undefined}
             onPointerDown={isFullscreen ? revealHud : undefined}
             className={`${
-              theaterMode
+              theaterMode || inPipMode
                 ? "relative flex-1 min-h-0"
                 : "sticky top-0 md:relative aspect-video md:aspect-auto md:flex-1 md:min-h-0"
             } z-20 w-full bg-black overflow-hidden border-b border-[var(--border-subtle)] md:border-b-0`}
@@ -2149,6 +2189,7 @@ export function RoomPage({
           </div>
 
           {/* Playback Controls & Reaction Bar */}
+          {!inPipMode && (
           <div className="px-3 sm:px-4 py-3 lg:min-h-[72px] bg-[var(--surface-panel)] border-b border-[var(--border)] lg:border-b-0 lg:border-t lg:border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <Button
@@ -2399,10 +2440,11 @@ export function RoomPage({
               </div>
             </div>
           </div>
+          )}
         </section>
 
         {/* Right / Bottom Sidebar with Connected Tabs (R-58) */}
-        {!theaterMode && (
+        {!theaterMode && !inPipMode && (
           <aside className="flex flex-col border-t md:border-t-0 md:border-l border-[var(--border)] bg-[var(--surface-panel)] min-h-0 h-full overflow-hidden">
             <ConnectedTabs
               ariaLabel="Panel ruang menonton"
@@ -2991,6 +3033,7 @@ export function RoomPage({
             onClick={() => {
               setEndConfirmOpen(false);
               endRoom();
+              clearLastRoomSession();
               clearPublicShareUrl();
               void stopNativeStandaloneHost();
             }}

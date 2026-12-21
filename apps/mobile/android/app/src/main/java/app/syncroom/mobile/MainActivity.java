@@ -2,6 +2,7 @@ package app.syncroom.mobile;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
@@ -52,6 +53,16 @@ public class MainActivity extends BridgeActivity {
             enterPictureInPictureMode(builder.build());
         } catch (Exception ignored) {
             // Device may block PiP if user disabled it in system settings
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final String js = "window.dispatchEvent(new CustomEvent('ldr-pip-change', { detail: { inPip: "
+                    + isInPictureInPictureMode + " } }));";
+            runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(js, null));
         }
     }
 
