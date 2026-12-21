@@ -1,0 +1,37 @@
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json turbo.json ./
+COPY packages/protocol/package.json ./packages/protocol/
+COPY packages/sync-engine/package.json ./packages/sync-engine/
+COPY packages/adapters/package.json ./packages/adapters/
+COPY packages/ui/package.json ./packages/ui/
+COPY apps/server/package.json ./apps/server/
+COPY apps/web/package.json ./apps/web/
+RUN pnpm install --frozen-lockfile
+
+FROM deps AS build
+COPY packages ./packages
+COPY apps/server ./apps/server
+COPY apps/web ./apps/web
+RUN pnpm --filter @syncroom/protocol build
+RUN pnpm --filter @syncroom/server build
+RUN pnpm --filter @syncroom/web... build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=3001
+ENV STATIC_DIR=/app/apps/web/dist
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/protocol/dist ./packages/protocol/dist
+COPY --from=build /app/packages/protocol/package.json ./packages/protocol/package.json
+COPY --from=build /app/apps/server/dist ./apps/server/dist
+COPY --from=build /app/apps/server/package.json ./apps/server/package.json
+COPY --from=build /app/apps/server/node_modules ./apps/server/node_modules
+COPY --from=build /app/apps/web/dist ./apps/web/dist
+EXPOSE 3001
+CMD ["node", "apps/server/dist/index.js"]

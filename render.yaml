@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ldr-room
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.allinone
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: STATIC_DIR
+        value: /app/apps/web/dist

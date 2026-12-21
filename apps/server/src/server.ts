@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -797,6 +799,59 @@ export async function createServer(config: ServerConfig = {}) {
     roomManager.dispose();
     wss.close();
   });
+
+  // Optional all-in-one SPA static serving (for single-service cloud deploys like Render)
+  const staticDirEnv = process.env.STATIC_DIR?.trim();
+  const staticRoot = staticDirEnv ? path.resolve(staticDirEnv) : null;
+  if (staticRoot && fs.existsSync(path.join(staticRoot, "index.html"))) {
+    const MIME_TYPES: Record<string, string> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "application/javascript; charset=utf-8",
+      ".mjs": "application/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".webmanifest": "application/manifest+json; charset=utf-8",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".svg": "image/svg+xml",
+      ".ico": "image/x-icon",
+      ".woff2": "font/woff2",
+      ".wasm": "application/wasm",
+    };
+
+    const indexHtml = fs.readFileSync(path.join(staticRoot, "index.html"));
+
+    app.setNotFoundHandler(async (request, reply) => {
+      const rawUrl = request.url.split("?")[0] ?? "/";
+      if (rawUrl.startsWith("/api/") || rawUrl === "/ws" || rawUrl === "/health") {
+        return reply.code(404).send({ error: "Not found" });
+      }
+
+      const safeRel = path.normalize(decodeURIComponent(rawUrl)).replace(/^(\.\.(\/|\\|$))+/, "");
+      const candidate = path.resolve(staticRoot, safeRel.replace(/^[/\\]+/, ""));
+      if (
+        candidate.startsWith(staticRoot) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+      ) {
+        const ext = path.extname(candidate).toLowerCase();
+        const mime = MIME_TYPES[ext] ?? "application/octet-stream";
+        const cacheControl = rawUrl.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache";
+        return reply
+          .header("Content-Type", mime)
+          .header("Cache-Control", cacheControl)
+          .send(fs.createReadStream(candidate));
+      }
+
+      return reply
+        .header("Content-Type", "text/html; charset=utf-8")
+        .header("Cache-Control", "no-cache")
+        .send(indexHtml);
+    });
+  }
 
   return { app, roomManager, wss };
 }

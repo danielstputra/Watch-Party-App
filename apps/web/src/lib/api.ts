@@ -192,16 +192,46 @@ export async function safeParseJson(response: Response): Promise<unknown> {
   }
 }
 
+async function fetchWithRetry(path: string, init?: RequestInit): Promise<Response> {
+  const attempt = async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 35000);
+    try {
+      return await fetch(`${getApiBaseUrl()}${path}`, {
+        ...init,
+        signal: controller.signal,
+      });
+    } finally {
+      window.clearTimeout(timeout);
+    }
+  };
+
+  try {
+    return await attempt();
+  } catch {
+    // If an auto-discovery URL is configured, refresh server URL before retrying once
+    await syncServerFromDiscoveryApi();
+    return await attempt();
+  }
+}
+
 export async function createRoomApi(params: {
   nickname?: string;
   pin?: string;
   controlMode: ControlMode;
 }): Promise<CreateRoomResponse> {
-  const res = await fetch(`${getApiBaseUrl()}/api/rooms`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  });
+  let res: Response;
+  try {
+    res = await fetchWithRetry("/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error(
+      "Tidak dapat terhubung ke server. Pastikan koneksi internet aktif atau periksa alamat di tombol Server."
+    );
+  }
 
   const payload = await safeParseJson(res);
   if (!res.ok) {
@@ -220,7 +250,7 @@ export async function createRoomApi(params: {
 }
 
 export async function fetchRoomInfoApi(roomId: string): Promise<RoomInfoResponse> {
-  const res = await fetch(`${getApiBaseUrl()}/api/rooms/${encodeURIComponent(roomId)}`);
+  const res = await fetchWithRetry(`/api/rooms/${encodeURIComponent(roomId)}`);
   const payload = await safeParseJson(res);
   const parsed = RoomInfoResponseSchema.safeParse(payload);
   if (parsed.success) {
