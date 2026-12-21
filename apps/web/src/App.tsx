@@ -12,6 +12,12 @@ import {
   saveServerUrl,
   type ThemeMode,
 } from "./lib/api.js";
+import {
+  extractSharedUrl,
+  parseOAuthTokenFromUrlOrHash,
+  savePendingSharedMedia,
+  saveYouTubeAuth,
+} from "./lib/youtube-integration.js";
 import { UpdateModal } from "./components/UpdateModal.js";
 import { PullToRefresh } from "./components/PullToRefresh.js";
 import { LandingPage } from "./pages/LandingPage.js";
@@ -87,6 +93,103 @@ export function App() {
     };
     window.addEventListener("ldr-deep-link", onDeepLink);
     return () => window.removeEventListener("ldr-deep-link", onDeepLink);
+  }, []);
+
+  // Handle Google OAuth callback (Web popup, Web redirect, & Android deep link)
+  useEffect(() => {
+    const consumeOAuth = (raw: string) => {
+      const session = parseOAuthTokenFromUrlOrHash(raw);
+      if (!session) return false;
+      saveYouTubeAuth(session);
+      window.dispatchEvent(new CustomEvent("ldr-youtube-auth-updated"));
+      return true;
+    };
+
+    // 1. Web redirect / popup callback landing directly on /oauth/youtube or /#access_token=...
+    if (window.location.hash.includes("access_token=")) {
+      if (window.opener && !window.opener.closed) {
+        try {
+          window.opener.postMessage(
+            { type: "ldr-youtube-oauth", hash: window.location.hash },
+            window.location.origin
+          );
+          window.close();
+          return;
+        } catch {
+          // Fall through to local save
+        }
+      }
+      if (consumeOAuth(window.location.hash)) {
+        const cleanPath =
+          window.location.pathname === "/oauth/youtube" ? "/" : window.location.pathname;
+        window.history.replaceState({}, "", cleanPath);
+      }
+    }
+
+    // 2. Android APK pending OAuth URL (cold start)
+    const win = window as unknown as { __LDR_PENDING_YT_OAUTH__?: string };
+    if (win.__LDR_PENDING_YT_OAUTH__) {
+      const pending = win.__LDR_PENDING_YT_OAUTH__;
+      win.__LDR_PENDING_YT_OAUTH__ = undefined;
+      consumeOAuth(pending);
+    }
+
+    const onNativeOAuth = (e: Event) => {
+      const detail = (e as CustomEvent<{ url?: string }>).detail;
+      if (detail?.url) {
+        win.__LDR_PENDING_YT_OAUTH__ = undefined;
+        consumeOAuth(detail.url);
+      }
+    };
+
+    const onPopupMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      const data = e.data as { type?: string; hash?: string } | null;
+      if (data?.type === "ldr-youtube-oauth" && typeof data.hash === "string") {
+        consumeOAuth(data.hash);
+      }
+    };
+
+    window.addEventListener("ldr-youtube-oauth", onNativeOAuth);
+    window.addEventListener("message", onPopupMessage);
+    return () => {
+      window.removeEventListener("ldr-youtube-oauth", onNativeOAuth);
+      window.removeEventListener("message", onPopupMessage);
+    };
+  }, []);
+
+  // Handle Android Share Sheet ("Share -> LDR Room" from YouTube app, Chrome, etc.)
+  useEffect(() => {
+    const consumeShared = (payload: { text?: string; subject?: string }) => {
+      const url = extractSharedUrl(payload.text ?? "");
+      if (!url) return;
+      savePendingSharedMedia({
+        url,
+        title: payload.subject?.trim() || undefined,
+        receivedAt: Date.now(),
+      });
+      window.dispatchEvent(new CustomEvent("ldr-pending-shared-media-updated"));
+    };
+
+    const win = window as unknown as {
+      __LDR_PENDING_SHARED_MEDIA__?: { text?: string; subject?: string };
+    };
+    if (win.__LDR_PENDING_SHARED_MEDIA__) {
+      const pending = win.__LDR_PENDING_SHARED_MEDIA__;
+      win.__LDR_PENDING_SHARED_MEDIA__ = undefined;
+      consumeShared(pending);
+    }
+
+    const onSharedMedia = (e: Event) => {
+      const detail = (e as CustomEvent<{ text?: string; subject?: string }>).detail;
+      if (detail) {
+        win.__LDR_PENDING_SHARED_MEDIA__ = undefined;
+        consumeShared(detail);
+      }
+    };
+
+    window.addEventListener("ldr-shared-media", onSharedMedia);
+    return () => window.removeEventListener("ldr-shared-media", onSharedMedia);
   }, []);
 
   // Auto-rejoin last active room when app is reopened, as long as the host hasn't ended it

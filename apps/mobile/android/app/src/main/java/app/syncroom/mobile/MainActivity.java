@@ -35,18 +35,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void dispatchDeepLink(Intent intent) {
-        if (intent == null) return;
-        String action = intent.getAction();
-        Uri data = intent.getData();
-        if (!Intent.ACTION_VIEW.equals(action) || data == null) return;
-
-        final String urlStr = data.toString();
-        final String quotedUrl = JSONObject.quote(urlStr);
-        final String js = "window.__LDR_PENDING_DEEP_LINK__ = " + quotedUrl
-                + "; window.dispatchEvent(new CustomEvent('ldr-deep-link', { detail: { url: "
-                + quotedUrl + " } }));";
-
+    private void dispatchJsWithRetry(final String js) {
         runOnUiThread(() -> {
             if (getBridge() != null && getBridge().getWebView() != null) {
                 getBridge().getWebView().evaluateJavascript(js, null);
@@ -58,6 +47,47 @@ public class MainActivity extends BridgeActivity {
                 }, 900);
             }
         });
+    }
+
+    private void dispatchDeepLink(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+
+        // Handle Android Share Sheet ("Share -> LDR Room" from YouTube app, Chrome, etc.)
+        if (Intent.ACTION_SEND.equals(action) && "text/plain".equals(intent.getType())) {
+            String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+            if (sharedText != null && !sharedText.trim().isEmpty()) {
+                final String qText = JSONObject.quote(sharedText);
+                final String qSubj = JSONObject.quote(subject != null ? subject : "");
+                final String js = "window.__LDR_PENDING_SHARED_MEDIA__ = { text: " + qText
+                        + ", subject: " + qSubj + " };"
+                        + "window.dispatchEvent(new CustomEvent('ldr-shared-media', { detail: { text: "
+                        + qText + ", subject: " + qSubj + " } }));";
+                dispatchJsWithRetry(js);
+            }
+            return;
+        }
+
+        Uri data = intent.getData();
+        if (!Intent.ACTION_VIEW.equals(action) || data == null) return;
+
+        final String urlStr = data.toString();
+        final String quotedUrl = JSONObject.quote(urlStr);
+
+        // Handle Google OAuth return deep link (ldrroom://oauth/youtube#access_token=...)
+        if ("ldrroom".equalsIgnoreCase(data.getScheme()) && "oauth".equalsIgnoreCase(data.getHost())) {
+            final String js = "window.__LDR_PENDING_YT_OAUTH__ = " + quotedUrl
+                    + "; window.dispatchEvent(new CustomEvent('ldr-youtube-oauth', { detail: { url: "
+                    + quotedUrl + " } }));";
+            dispatchJsWithRetry(js);
+            return;
+        }
+
+        final String js = "window.__LDR_PENDING_DEEP_LINK__ = " + quotedUrl
+                + "; window.dispatchEvent(new CustomEvent('ldr-deep-link', { detail: { url: "
+                + quotedUrl + " } }));";
+        dispatchJsWithRetry(js);
     }
 
     @Override

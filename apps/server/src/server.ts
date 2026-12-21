@@ -75,6 +75,130 @@ export async function createServer(config: ServerConfig = {}) {
     return { iceServers: [{ urls, username, credential }] };
   });
 
+  app.get<{ Querystring: { q?: string } }>("/api/youtube/search", async (request, reply) => {
+    const query = (request.query.q ?? "").trim();
+    if (!query) {
+      return { items: [] };
+    }
+    const headerKey = request.headers["x-youtube-api-key"];
+    const apiKey = (
+      typeof headerKey === "string" && headerKey.trim()
+        ? headerKey.trim()
+        : (process.env.YOUTUBE_API_KEY ?? "")
+    ).trim();
+
+    if (!apiKey) {
+      return reply.status(503).send({
+        error:
+          "Pencarian YouTube membutuhkan YOUTUBE_API_KEY di server, atau isi YouTube API Key / hubungkan akun YouTube di tab Media.",
+      });
+    }
+
+    try {
+      const url =
+        `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12` +
+        `&q=${encodeURIComponent(query)}&key=${encodeURIComponent(apiKey)}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+      const json = (await res.json().catch(() => null)) as {
+        items?: Array<{
+          id?: { videoId?: string };
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            publishedAt?: string;
+            thumbnails?: {
+              medium?: { url?: string };
+              high?: { url?: string };
+              default?: { url?: string };
+            };
+          };
+        }>;
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok) {
+        return reply.status(res.status).send({
+          error: json?.error?.message ?? `YouTube API merespons HTTP ${res.status}.`,
+        });
+      }
+
+      const items = (json?.items ?? [])
+        .map((item) => {
+          const videoId = item.id?.videoId;
+          if (!videoId) return null;
+          return {
+            videoId,
+            title: (item.snippet?.title ?? "Video YouTube")
+              .replace(/&amp;/g, "&")
+              .replace(/&lt;/g, "<")
+              .replace(/&gt;/g, ">")
+              .replace(/&quot;/g, '"')
+              .replace(/&#39;/g, "'"),
+            channelTitle: (item.snippet?.channelTitle ?? "").replace(/&amp;/g, "&"),
+            thumbnailUrl:
+              item.snippet?.thumbnails?.medium?.url ??
+              item.snippet?.thumbnails?.high?.url ??
+              item.snippet?.thumbnails?.default?.url ??
+              "",
+            publishedAt: item.snippet?.publishedAt,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      return { items };
+    } catch {
+      return reply.status(502).send({
+        error: "Gagal menghubungi YouTube Data API. Periksa koneksi internet server.",
+      });
+    }
+  });
+
+  app.get("/oauth/youtube", async (_request, reply) => {
+    const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Menghubungkan Akun YouTube · LDR Room</title>
+  <style>
+    body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#f3f4f6;font-family:Inter,system-ui,sans-serif;padding:20px;box-sizing:border-box}
+    .card{width:100%;max-width:400px;background:#171a21;border:1px solid #2b313f;border-radius:14px;padding:24px;text-align:center}
+    .btn{display:block;width:100%;min-height:44px;line-height:44px;border-radius:8px;background:#e5a93b;color:#0f1115;text-decoration:none;font-weight:600;font-size:14px;margin-top:16px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Akun YouTube Terhubung</h2>
+    <p id="status">Mengembalikan Anda ke LDR Room...</p>
+    <a id="open-app" class="btn" href="ldrroom://oauth/youtube">Kembali ke LDR Room</a>
+  </div>
+  <script>
+    (function(){
+      var h = window.location.hash || "";
+      var appLink = "ldrroom://oauth/youtube" + h;
+      document.getElementById("open-app").setAttribute("href", appLink);
+      if (window.opener && !window.opener.closed) {
+        try {
+          window.opener.postMessage({ type: "ldr-youtube-oauth", hash: h }, window.location.origin);
+          window.close();
+          return;
+        } catch (e) {}
+      }
+      if (/Android/i.test(navigator.userAgent)) {
+        setTimeout(function(){ window.location.href = appLink; }, 200);
+      } else {
+        setTimeout(function(){ window.location.replace("/" + h); }, 300);
+      }
+    })();
+  </script>
+</body>
+</html>`;
+    return reply.type("text/html; charset=utf-8").send(html);
+  });
+
   app.get("/api/version", async (): Promise<ReleaseInfoResponse> => {
     const now = Date.now();
     if (releaseCache && now - releaseCache.fetchedAt < RELEASE_CACHE_TTL_MS) {

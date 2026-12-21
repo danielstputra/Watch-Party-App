@@ -303,6 +303,23 @@ public class SyncRoomPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.trim().isEmpty()) {
+            call.resolve(new JSObject().put("opened", false));
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve(new JSObject().put("opened", true));
+        } catch (Throwable ignored) {
+            call.resolve(new JSObject().put("opened", false));
+        }
+    }
+
+    @PluginMethod
     public void shareContent(PluginCall call) {
         String text = call.getString("text", "");
         String title = call.getString("title", "Bagikan LDR Room");

@@ -46,6 +46,13 @@ import { APP_VERSION } from "@syncroom/protocol";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { BrandLogo } from "../components/BrandLogo.js";
 import { ContentSafetyOverlay } from "../components/ContentSafetyOverlay.js";
+import { YouTubeBrowserPanel } from "../components/YouTubeBrowserPanel.js";
+import {
+  clearPendingSharedMedia,
+  loadPendingSharedMedia,
+  type PendingSharedMedia,
+  type YouTubeVideoItem,
+} from "../lib/youtube-integration.js";
 import { isScreenShareSupported } from "../lib/screen-share.js";
 import { analyzeMediaSafety } from "../lib/content-safety.js";
 import { ScreenSafetyMonitor } from "../lib/screen-safety-monitor.js";
@@ -266,6 +273,25 @@ export function RoomPage({
   const [mediaFeedback, setMediaFeedback] = useState<string | null>(null);
   const [resolvingMedia, setResolvingMedia] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [pendingShared, setPendingShared] = useState<PendingSharedMedia | null>(() =>
+    loadPendingSharedMedia()
+  );
+
+  useEffect(() => {
+    const syncPending = () => {
+      const item = loadPendingSharedMedia();
+      setPendingShared(item);
+      if (item) {
+        setYoutubeUrl(item.url);
+        setActiveTab("media");
+      }
+    };
+    if (loadPendingSharedMedia()) {
+      syncPending();
+    }
+    window.addEventListener("ldr-pending-shared-media-updated", syncPending);
+    return () => window.removeEventListener("ldr-pending-shared-media-updated", syncPending);
+  }, []);
   const [codecWarning, setCodecWarning] = useState<string | null>(null);
   const [mismatchWarning, setMismatchWarning] = useState<string | null>(null);
   const [localReady, setLocalReady] = useState(false);
@@ -2938,6 +2964,88 @@ export function RoomPage({
                   </div>
                 )}
 
+                {pendingShared && (
+                  <div className="rounded-lg border border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] p-3 space-y-2">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Tautan dari Share App siap dimuat
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate font-mono-time">
+                      {pendingShared.title ?? pendingShared.url}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={!canControl}
+                        onClick={async () => {
+                          setMediaError(null);
+                          const rawUrl = pendingShared.url;
+                          if (contentSafetyEnabled) {
+                            const alert = analyzeMediaSafety({ url: rawUrl, title: pendingShared.title });
+                            if (alert) {
+                              triggerContentSafetyAlert(alert, false);
+                              setMediaError(`${alert.title} — ${alert.reason}`);
+                              return;
+                            }
+                          }
+                          const resolved = await resolveMediaWithTitle(rawUrl);
+                          if (!resolved) {
+                            setMediaError("Tautan yang dibagikan belum dikenali.");
+                            return;
+                          }
+                          sendMedia(resolved.media);
+                          setMediaFeedback(`${resolved.media.title} dimuat untuk seluruh peserta.`);
+                          clearPendingSharedMedia();
+                          setPendingShared(null);
+                        }}
+                      >
+                        Putar Sekarang
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canControl}
+                        onClick={async () => {
+                          setMediaError(null);
+                          const rawUrl = pendingShared.url;
+                          if (contentSafetyEnabled) {
+                            const alert = analyzeMediaSafety({ url: rawUrl, title: pendingShared.title });
+                            if (alert) {
+                              triggerContentSafetyAlert(alert, false);
+                              setMediaError(`${alert.title} — ${alert.reason}`);
+                              return;
+                            }
+                          }
+                          const resolved = await resolveMediaWithTitle(rawUrl);
+                          if (!resolved) {
+                            setMediaError("Tautan yang dibagikan belum dikenali.");
+                            return;
+                          }
+                          addToPlaylist(resolved.media);
+                          setMediaFeedback(`"${resolved.media.title}" ditambahkan ke playlist.`);
+                          clearPendingSharedMedia();
+                          setPendingShared(null);
+                        }}
+                      >
+                        + Playlist
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          clearPendingSharedMedia();
+                          setPendingShared(null);
+                        }}
+                      >
+                        Tutup
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleLoadYouTube} className="space-y-2.5">
                   <label htmlFor="youtube-url-input" className="block text-sm font-semibold">
                     Tautan YouTube, Vimeo, atau Stream (.mp4 / .m3u8)
@@ -2972,6 +3080,64 @@ export function RoomPage({
                     </Button>
                   </div>
                 </form>
+
+                {/* YouTube Search & Account Browser (OAuth 2.0 + Data API v3) */}
+                <YouTubeBrowserPanel
+                  canControl={canControl}
+                  onPlayVideo={(video: YouTubeVideoItem) => {
+                    setMediaError(null);
+                    setMediaFeedback(null);
+                    if (contentSafetyEnabled) {
+                      const alert = analyzeMediaSafety({
+                        url: `https://www.youtube.com/watch?v=${video.videoId}`,
+                        title: video.title,
+                      });
+                      if (alert) {
+                        triggerContentSafetyAlert(alert, false);
+                        setMediaError(`${alert.title} — ${alert.reason}`);
+                        return;
+                      }
+                    }
+                    sendMedia({
+                      adapter: "youtube",
+                      mediaId: video.videoId,
+                      title: video.title,
+                      durationSec: 0,
+                    });
+                    setMediaFeedback(`"${video.title}" dimuat untuk seluruh peserta.`);
+                  }}
+                  onAddToPlaylist={(video: YouTubeVideoItem) => {
+                    setMediaError(null);
+                    setMediaFeedback(null);
+                    if (contentSafetyEnabled) {
+                      const alert = analyzeMediaSafety({
+                        url: `https://www.youtube.com/watch?v=${video.videoId}`,
+                        title: video.title,
+                      });
+                      if (alert) {
+                        triggerContentSafetyAlert(alert, false);
+                        setMediaError(`${alert.title} — ${alert.reason}`);
+                        return;
+                      }
+                    }
+                    const isDuplicate = playlist.some(
+                      (item) =>
+                        item.media.adapter === "youtube" &&
+                        item.media.mediaId === video.videoId
+                    );
+                    if (isDuplicate) {
+                      setMediaError("Video tersebut sudah ada di dalam playlist.");
+                      return;
+                    }
+                    addToPlaylist({
+                      adapter: "youtube",
+                      mediaId: video.videoId,
+                      title: video.title,
+                      durationSec: 0,
+                    });
+                    setMediaFeedback(`"${video.title}" ditambahkan ke playlist.`);
+                  }}
+                />
 
                 {/* Synced Room Playlist (auto-plays next video when current finishes) */}
                 <div className="pt-4 border-t border-[var(--border)] space-y-2.5">

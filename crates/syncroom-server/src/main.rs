@@ -836,6 +836,38 @@ fn percent_encode_component(input: &str) -> String {
     out
 }
 
+async fn oauth_youtube_page() -> impl IntoResponse {
+    let html = r#"<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Menghubungkan Akun YouTube · LDR Room</title>
+  <style>
+    body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#f3f4f6;font-family:Inter,system-ui,sans-serif;padding:20px;box-sizing:border-box}
+    .card{width:100%;max-width:400px;background:#171a21;border:1px solid #2b313f;border-radius:14px;padding:24px;text-align:center}
+    .btn{display:block;width:100%;min-height:44px;line-height:44px;border-radius:8px;background:#e5a93b;color:#0f1115;text-decoration:none;font-weight:600;font-size:14px;margin-top:16px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Akun YouTube Terhubung</h2>
+    <p>Mengembalikan Anda ke aplikasi LDR Room...</p>
+    <a id="open-app" class="btn" href="ldrroom://oauth/youtube">Kembali ke LDR Room</a>
+  </div>
+  <script>
+    (function(){
+      var h = window.location.hash || "";
+      var appLink = "ldrroom://oauth/youtube" + h;
+      document.getElementById("open-app").setAttribute("href", appLink);
+      setTimeout(function(){ window.location.href = appLink; }, 200);
+    })();
+  </script>
+</body>
+</html>"#;
+    (StatusCode::OK, Html(html.to_string()))
+}
+
 async fn room_deep_link_page(
     Path(room_id): Path<String>,
     headers: HeaderMap,
@@ -945,6 +977,7 @@ async fn main() {
     let app = Router::new()
         .route("/health", get(health))
         .route("/room/{room_id}", get(room_deep_link_page))
+        .route("/oauth/youtube", get(oauth_youtube_page))
         .route("/api/ice-servers", get(ice_servers_endpoint))
         .route("/api/version", get(version_endpoint))
         .route("/api/oembed", get(oembed_endpoint))
