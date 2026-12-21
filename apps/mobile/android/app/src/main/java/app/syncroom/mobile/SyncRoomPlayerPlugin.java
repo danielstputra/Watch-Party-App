@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.Settings;
+import android.util.Base64;
 import android.util.Rational;
 
 import androidx.core.content.FileProvider;
@@ -23,6 +24,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
+import java.io.FileOutputStream;
 
 @CapacitorPlugin(name = "SyncRoomPlayer")
 public class SyncRoomPlayerPlugin extends Plugin {
@@ -294,6 +296,75 @@ public class SyncRoomPlayerPlugin extends Plugin {
         }
         activity.runOnUiThread(() -> activity.setRequestedOrientation(requested));
         call.resolve(new JSObject().put("applied", true));
+    }
+
+    @PluginMethod
+    public void shareContent(PluginCall call) {
+        String text = call.getString("text", "");
+        String title = call.getString("title", "Bagikan LDR Room");
+        String imageBase64 = call.getString("imageBase64", null);
+        String filename = call.getString("filename", "ldr-room-qr.png");
+        String targetPackage = call.getString("packageName", null);
+
+        Context ctx = getContext();
+        Activity activity = getActivity();
+        Context launchCtx = activity != null ? activity : ctx;
+
+        try {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            if (imageBase64 != null && !imageBase64.isEmpty()) {
+                String cleanBase64 = imageBase64;
+                int commaIdx = cleanBase64.indexOf(',');
+                if (commaIdx >= 0) {
+                    cleanBase64 = cleanBase64.substring(commaIdx + 1);
+                }
+                byte[] bytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+                String safeName = (filename == null || filename.trim().isEmpty())
+                        ? "ldr-room-qr.png"
+                        : filename.replaceAll("[^a-zA-Z0-9._-]", "");
+                File outFile = new File(ctx.getCacheDir(), safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                Uri contentUri = FileProvider.getUriForFile(
+                        ctx,
+                        ctx.getPackageName() + ".fileprovider",
+                        outFile
+                );
+                sendIntent.setType("image/png");
+                sendIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (text != null && !text.isEmpty()) {
+                    sendIntent.putExtra(Intent.EXTRA_TEXT, text);
+                }
+            } else {
+                sendIntent.setType("text/plain");
+                sendIntent.putExtra(Intent.EXTRA_TEXT, text != null ? text : "");
+            }
+
+            if (targetPackage != null && !targetPackage.trim().isEmpty()) {
+                Intent targeted = new Intent(sendIntent);
+                targeted.setPackage(targetPackage.trim());
+                if (targeted.resolveActivity(ctx.getPackageManager()) != null) {
+                    if (activity == null) {
+                        targeted.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                    launchCtx.startActivity(targeted);
+                    call.resolve(new JSObject().put("shared", true).put("targeted", true));
+                    return;
+                }
+            }
+
+            Intent chooser = Intent.createChooser(sendIntent, title);
+            if (activity == null) {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+            launchCtx.startActivity(chooser);
+            call.resolve(new JSObject().put("shared", true).put("targeted", false));
+        } catch (Throwable e) {
+            call.resolve(new JSObject().put("shared", false).put("error", e.getMessage()));
+        }
     }
 
     @PluginMethod
