@@ -2,12 +2,7 @@ import type { RtcSignalPayload } from "@syncroom/protocol";
 import type { ContentSafetyAlert } from "./content-safety.js";
 import { PrivacyBlurPipeline, type OcrStatus } from "./privacy-ocr.js";
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
+import { getRtcConfig } from "./ice-config.js";
 
 export interface ScreenShareCallbacks {
   sendSignal: (targetId: string, signal: RtcSignalPayload) => void;
@@ -119,7 +114,7 @@ export class ScreenShareManager {
 
   private createPeer(peerId: string): RTCPeerConnection {
     this.closePeer(peerId);
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection(getRtcConfig());
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {

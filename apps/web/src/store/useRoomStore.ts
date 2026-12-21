@@ -29,6 +29,7 @@ import {
 import { VoiceChatManager } from "../lib/voice-chat.js";
 import { FaceCamManager } from "../lib/face-cam.js";
 import { playChatNotificationSound } from "../lib/notification-sound.js";
+import { refreshIceServers } from "../lib/ice-config.js";
 
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "error" | "closed" | "ended";
 export type SyncHealth = "idle" | "synced" | "soft-sync" | "hard-seek";
@@ -306,6 +307,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
     clockEstimator.reset();
     versionGate.reset();
     isSoftSyncing = false;
+    void refreshIceServers();
 
     set({
       status: "connecting",
@@ -915,9 +917,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => ({
   },
 
   stopCam: () => {
-    camManager?.stopLocalCam();
-    set({ inCam: false, localCamStream: null, remoteCamStreams: {} });
+    const recoverIds = camManager?.stopLocalCam() ?? [];
+    set({ inCam: false, localCamStream: null });
     get().send({ type: "CAM_STATE", inCam: false });
+    // Re-open receive-only links so we keep seeing other participants' cameras
+    const { selfId, participants } = get();
+    for (const id of recoverIds) {
+      if (id !== selfId && participants.some((p) => p.id === id && p.inCam)) {
+        void camManager?.callPeer(id).catch(() => undefined);
+      }
+    }
   },
 
   setShowCamOverlay: (enabled) => {

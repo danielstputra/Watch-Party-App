@@ -54,6 +54,23 @@ async fn version_endpoint() -> Json<serde_json::Value> {
     }))
 }
 
+async fn ice_servers_endpoint() -> Json<serde_json::Value> {
+    let urls: Vec<String> = std::env::var("TURN_URLS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .collect();
+    let username = std::env::var("TURN_USERNAME").unwrap_or_default();
+    let credential = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
+    if urls.is_empty() || username.is_empty() || credential.is_empty() {
+        return Json(serde_json::json!({ "iceServers": [] }));
+    }
+    Json(serde_json::json!({
+        "iceServers": [{ "urls": urls, "username": username, "credential": credential }]
+    }))
+}
+
 async fn oembed_endpoint() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "title": null }))
 }
@@ -928,6 +945,7 @@ async fn main() {
     let app = Router::new()
         .route("/health", get(health))
         .route("/room/{room_id}", get(room_deep_link_page))
+        .route("/api/ice-servers", get(ice_servers_endpoint))
         .route("/api/version", get(version_endpoint))
         .route("/api/oembed", get(oembed_endpoint))
         .route("/api/rooms", post(create_room))

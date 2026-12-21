@@ -62,6 +62,19 @@ export async function createServer(config: ServerConfig = {}) {
     uptimeSec: Math.round(process.uptime()),
   }));
 
+  app.get("/api/ice-servers", async () => {
+    const urls = (process.env.TURN_URLS ?? "")
+      .split(",")
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const username = process.env.TURN_USERNAME ?? "";
+    const credential = process.env.TURN_CREDENTIAL ?? "";
+    if (urls.length === 0 || !username || !credential) {
+      return { iceServers: [] };
+    }
+    return { iceServers: [{ urls, username, credential }] };
+  });
+
   app.get("/api/version", async (): Promise<ReleaseInfoResponse> => {
     const now = Date.now();
     if (releaseCache && now - releaseCache.fetchedAt < RELEASE_CACHE_TTL_MS) {
